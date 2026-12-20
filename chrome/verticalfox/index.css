@@ -1,0 +1,3 @@
+/* Default local/dev entrypoint importing all VerticalFox features. */
+@import url("./features/sidebar-motion.css");
+@import url("./features/arc-pinned-tabs.css");

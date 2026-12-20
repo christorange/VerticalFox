@@ -1,0 +1,30 @@
+{
+  "name": "VerticalFox",
+  "version": "2.0.0",
+  "tested_firefox": "162.0.1",
+  "min_firefox": "162.0",
+  "required_prefs": {
+    "toolkit.legacyUserProfileCustomizations.stylesheets": true,
+    "sidebar.revamp": true,
+    "sidebar.verticalTabs": true,
+    "sidebar.visibility": "expand-on-hover"
+  },
+  "features": [
+    {
+      "id": "sidebar-motion",
+      "name": "Smooth Sidebar Motion",
+      "description": "Eliminates final-frame snaps on hover-expand/collapse for pinned tabs, unpinned tabs, titles, and the splitter.",
+      "default": true,
+      "chrome": ["features/sidebar-motion.css"],
+      "content": []
+    },
+    {
+      "id": "arc-pinned-tabs",
+      "name": "Arc-Style Pinned Tab Buttons",
+      "description": "Transforms expanded pinned tabs into a 2-column grid of rounded app-icon buttons (full-width when 1 tab is pinned) with smooth shape and icon morphing.",
+      "default": false,
+      "chrome": ["features/arc-pinned-tabs.css"],
+      "content": []
+    }
+  ]
+}

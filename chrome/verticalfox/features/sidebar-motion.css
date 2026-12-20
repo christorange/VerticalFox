@@ -1,0 +1,143 @@
+/*
+ * VerticalFox Feature: sidebar-motion (default on, stock-safe)
+ *
+ * Smooth hover-expand / hover-collapse View Transitions for stock Firefox 162+
+ * vertical tabs without changing the default pinned or unpinned visual layout.
+ *
+ * - Leaves #sidebar-container (sidebar-launcher) on Firefox's native edge slide.
+ * - Names #pinned-tabs-container (vf-pinned), #vertical-pinned-tabs-splitter
+ *   (vf-splitter), #tabbrowser-arrowscrollbox (vf-unpinned), and
+ *   #vertical-tabs-newtab-button (vf-newtab) so each animates cleanly with
+ *   plus-lighter cross-dissolve: icons stay pixel-aligned and solid while
+ *   title text and the splitter style dissolve without final-frame jumps.
+ */
+
+@keyframes vf-vt-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vf-vt-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+:root[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"] {
+  > #pinned-tabs-container[orient="vertical"] {
+    view-transition-name: vf-pinned;
+  }
+
+  > #vertical-pinned-tabs-splitter {
+    view-transition-name: vf-splitter;
+  }
+
+  > #tabbrowser-arrowscrollbox {
+    view-transition-name: vf-unpinned;
+  }
+
+  > #vertical-tabs-newtab-button {
+    view-transition-name: vf-newtab;
+  }
+}
+
+:root:active-view-transition-type(expand-on-hover) {
+  &::view-transition-group(vf-pinned),
+  &::view-transition-group(vf-splitter),
+  &::view-transition-group(vf-unpinned),
+  &::view-transition-group(vf-newtab) {
+    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+    animation-timing-function: var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    z-index: 3;
+  }
+
+  /* Pinned/unpinned separation line: morph width/position + thin-line <-> pill dissolve */
+  &::view-transition-image-pair(vf-splitter) {
+    isolation: isolate;
+  }
+
+  &::view-transition-old(vf-splitter),
+  &::view-transition-new(vf-splitter) {
+    inline-size: 100%;
+    block-size: 100%;
+    mix-blend-mode: plus-lighter;
+    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+    animation-timing-function: ease-in-out;
+    animation-fill-mode: both;
+  }
+
+  &::view-transition-old(vf-splitter) {
+    animation-name: vf-vt-fade-out;
+  }
+
+  &::view-transition-new(vf-splitter) {
+    animation-name: vf-vt-fade-in;
+  }
+
+  /* Pinned rows, unpinned rows, and new-tab button: un-squished vertical slide
+   * (block-size: auto) so icons stay solid via plus-lighter while title text
+   * fades in/out smoothly with zero final-frame jump. */
+  &::view-transition-group(vf-pinned),
+  &::view-transition-group(vf-unpinned),
+  &::view-transition-group(vf-newtab) {
+    overflow: clip;
+  }
+
+  &::view-transition-image-pair(vf-pinned),
+  &::view-transition-image-pair(vf-unpinned),
+  &::view-transition-image-pair(vf-newtab) {
+    isolation: isolate;
+  }
+
+  &::view-transition-old(vf-pinned),
+  &::view-transition-new(vf-pinned),
+  &::view-transition-old(vf-unpinned),
+  &::view-transition-new(vf-unpinned),
+  &::view-transition-old(vf-newtab),
+  &::view-transition-new(vf-newtab) {
+    inset-block: 0 auto;
+    inline-size: auto;
+    block-size: auto;
+    mix-blend-mode: plus-lighter;
+    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+    animation-timing-function: ease-out;
+    animation-fill-mode: both;
+  }
+
+  &:not([sidebar-positionend])::view-transition-old(vf-pinned),
+  &:not([sidebar-positionend])::view-transition-new(vf-pinned),
+  &:not([sidebar-positionend])::view-transition-old(vf-unpinned),
+  &:not([sidebar-positionend])::view-transition-new(vf-unpinned),
+  &:not([sidebar-positionend])::view-transition-old(vf-newtab),
+  &:not([sidebar-positionend])::view-transition-new(vf-newtab) {
+    inset-inline: 0 auto;
+  }
+
+  &[sidebar-positionend]::view-transition-old(vf-pinned),
+  &[sidebar-positionend]::view-transition-new(vf-pinned),
+  &[sidebar-positionend]::view-transition-old(vf-unpinned),
+  &[sidebar-positionend]::view-transition-new(vf-unpinned),
+  &[sidebar-positionend]::view-transition-old(vf-newtab),
+  &[sidebar-positionend]::view-transition-new(vf-newtab) {
+    inset-inline: auto 0;
+  }
+
+  &::view-transition-old(vf-pinned),
+  &::view-transition-old(vf-unpinned),
+  &::view-transition-old(vf-newtab) {
+    animation-name: vf-vt-fade-out;
+  }
+
+  &::view-transition-new(vf-pinned),
+  &::view-transition-new(vf-unpinned),
+  &::view-transition-new(vf-newtab) {
+    animation-name: vf-vt-fade-in;
+  }
+}
