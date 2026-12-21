@@ -6,10 +6,9 @@
  *
  * - Leaves #sidebar-container (sidebar-launcher) on Firefox's native edge slide.
  * - Names #pinned-tabs-container (vf-pinned), #vertical-pinned-tabs-splitter
- *   (vf-splitter), #tabbrowser-arrowscrollbox (vf-unpinned), and
- *   #vertical-tabs-newtab-button (vf-newtab) so each animates cleanly with
- *   plus-lighter cross-dissolve: icons stay pixel-aligned and solid while
- *   title text and the splitter style dissolve without final-frame jumps.
+ *   (vf-splitter), and #tabbrowser-arrowscrollbox (vf-unpinned) so each animates
+ *   cleanly with plus-lighter cross-dissolve: icons stay pixel-aligned and solid
+ *   while title text and the splitter style dissolve without final-frame jumps.
  */
 
 @keyframes vf-vt-fade-out {
@@ -30,30 +29,57 @@
   }
 }
 
-:root[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"] {
-  > #pinned-tabs-container[orient="vertical"] {
-    view-transition-name: vf-pinned;
-  }
+@media -moz-pref("sidebar.verticalTabs") {
+  #tabbrowser-tabs[orient="vertical"] {
+    > #pinned-tabs-container[orient="vertical"] {
+      view-transition-name: vf-pinned;
+    }
 
-  > #vertical-pinned-tabs-splitter {
-    view-transition-name: vf-splitter;
-  }
+    > #vertical-pinned-tabs-splitter {
+      view-transition-name: vf-splitter;
+    }
 
-  > #tabbrowser-arrowscrollbox {
-    view-transition-name: vf-unpinned;
-  }
-
-  > #vertical-tabs-newtab-button {
-    view-transition-name: vf-newtab;
+    > #tabbrowser-arrowscrollbox {
+      view-transition-name: vf-unpinned;
+    }
   }
 }
 
+/* Match Firefox's native sidebar-launcher duration per transition type
+ * (expand-on-hover is placed last so hover transitions keep its pref duration). */
+:root:active-view-transition-type(expand) {
+  --vf-vt-dur: var(--sidebar-motion-duration-enter, 200ms);
+}
+
+:root:active-view-transition-type(collapse) {
+  --vf-vt-dur: var(--sidebar-motion-duration-exit, 160ms);
+}
+
 :root:active-view-transition-type(expand-on-hover) {
+  --vf-vt-dur: var(--sidebar-expand-on-hover-duration, 200ms);
+}
+
+/* Guard non-expand/collapse View Transitions (e.g. panel-open/panel-close)
+ * against cross-fading or doubling up translucent backgrounds. */
+:root:not(:active-view-transition-type(expand-on-hover, expand, collapse)) {
+  &::view-transition-old(vf-pinned),
+  &::view-transition-old(vf-splitter),
+  &::view-transition-old(vf-unpinned) {
+    display: none;
+  }
+
+  &::view-transition-new(vf-pinned),
+  &::view-transition-new(vf-splitter),
+  &::view-transition-new(vf-unpinned) {
+    animation: none;
+  }
+}
+
+:root:active-view-transition-type(expand-on-hover, expand, collapse) {
   &::view-transition-group(vf-pinned),
   &::view-transition-group(vf-splitter),
-  &::view-transition-group(vf-unpinned),
-  &::view-transition-group(vf-newtab) {
-    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+  &::view-transition-group(vf-unpinned) {
+    animation-duration: var(--vf-vt-dur, 200ms);
     animation-timing-function: var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
     z-index: 3;
   }
@@ -68,7 +94,7 @@
     inline-size: 100%;
     block-size: 100%;
     mix-blend-mode: plus-lighter;
-    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+    animation-duration: var(--vf-vt-dur, 200ms);
     animation-timing-function: ease-in-out;
     animation-fill-mode: both;
   }
@@ -81,63 +107,321 @@
     animation-name: vf-vt-fade-in;
   }
 
-  /* Pinned rows, unpinned rows, and new-tab button: un-squished vertical slide
+  /* Pinned and unpinned rows: un-squished vertical slide
    * (block-size: auto) so icons stay solid via plus-lighter while title text
    * fades in/out smoothly with zero final-frame jump. */
   &::view-transition-group(vf-pinned),
-  &::view-transition-group(vf-unpinned),
-  &::view-transition-group(vf-newtab) {
+  &::view-transition-group(vf-unpinned) {
     overflow: clip;
   }
 
   &::view-transition-image-pair(vf-pinned),
-  &::view-transition-image-pair(vf-unpinned),
-  &::view-transition-image-pair(vf-newtab) {
+  &::view-transition-image-pair(vf-unpinned) {
     isolation: isolate;
   }
 
   &::view-transition-old(vf-pinned),
   &::view-transition-new(vf-pinned),
   &::view-transition-old(vf-unpinned),
-  &::view-transition-new(vf-unpinned),
-  &::view-transition-old(vf-newtab),
-  &::view-transition-new(vf-newtab) {
+  &::view-transition-new(vf-unpinned) {
     inset-block: 0 auto;
     inline-size: auto;
     block-size: auto;
     mix-blend-mode: plus-lighter;
-    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+    animation-duration: var(--vf-vt-dur, 200ms);
     animation-timing-function: ease-out;
     animation-fill-mode: both;
+  }
+
+  /* Track live #tabbrowser-arrowscrollbox height when mid-transition overflow/underflow
+   * toggles #vertical-tabs-newtab-button (+/-37px), avoiding Gecko's stale auto-height
+   * stretch/squish and final-frame snap while keeping inline-size un-squished. */
+  &:active-view-transition-type(collapse)::view-transition-new(vf-unpinned) {
+    inline-size: calc(var(--tab-collapsed-width, 50px) + var(--tab-collapsed-scrollbar-extra, 0px));
+    block-size: 100%;
+  }
+
+  &:active-view-transition-type(expand):not(:has(sidebar-main[customWidth]))::view-transition-new(vf-unpinned) {
+    inline-size: var(
+      --sidebar-expanded-launcher-width,
+      calc(5 * var(--tab-pinned-min-width-expanded) + 2 * var(--tab-container-margin-inline-pinned-expanded) + 1px)
+    );
+    block-size: 100%;
   }
 
   &:not([sidebar-positionend])::view-transition-old(vf-pinned),
   &:not([sidebar-positionend])::view-transition-new(vf-pinned),
   &:not([sidebar-positionend])::view-transition-old(vf-unpinned),
-  &:not([sidebar-positionend])::view-transition-new(vf-unpinned),
-  &:not([sidebar-positionend])::view-transition-old(vf-newtab),
-  &:not([sidebar-positionend])::view-transition-new(vf-newtab) {
+  &:not([sidebar-positionend])::view-transition-new(vf-unpinned) {
     inset-inline: 0 auto;
   }
 
   &[sidebar-positionend]::view-transition-old(vf-pinned),
   &[sidebar-positionend]::view-transition-new(vf-pinned),
   &[sidebar-positionend]::view-transition-old(vf-unpinned),
-  &[sidebar-positionend]::view-transition-new(vf-unpinned),
-  &[sidebar-positionend]::view-transition-old(vf-newtab),
-  &[sidebar-positionend]::view-transition-new(vf-newtab) {
+  &[sidebar-positionend]::view-transition-new(vf-unpinned) {
     inset-inline: auto 0;
   }
 
   &::view-transition-old(vf-pinned),
-  &::view-transition-old(vf-unpinned),
-  &::view-transition-old(vf-newtab) {
+  &::view-transition-old(vf-unpinned) {
     animation-name: vf-vt-fade-out;
   }
 
   &::view-transition-new(vf-pinned),
-  &::view-transition-new(vf-unpinned),
-  &::view-transition-new(vf-newtab) {
+  &::view-transition-new(vf-unpinned) {
     animation-name: vf-vt-fade-in;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Pin & unpin tab movement animations (always-on base for stock & Arc)
+ *
+ * Selectors intentionally exclude [expanded] so hover-expand/collapse never
+ * replays the entrance animation, and use fill-mode: backwards so clip-path
+ * and margin offsets are released after completion.
+ * -------------------------------------------------------------------------- */
+@keyframes vf-tab-pin-in {
+  from {
+    opacity: 0;
+    margin-inline-start: var(--vf-pin-ms, 0px);
+    clip-path: var(--vf-pin-clip, inset(0 0 100% 0));
+  }
+  to {
+    opacity: 1;
+    margin-inline-start: 0;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes vf-tab-unpin-in {
+  from {
+    opacity: var(--vf-unpin-opacity-from, 1);
+    clip-path: var(--vf-unpin-clip, inset(0 0 0 0));
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox > .tabbrowser-tab[fadein]:not([pinned], [height-animating]):nth-child(1 of .tabbrowser-tab[fadein]) {
+  --vf-unpin-opacity-from: 0;
+  --vf-unpin-clip: inset(100% 0 0 0);
+}
+
+@media not (prefers-reduced-motion: reduce) {
+  #tabbrowser-tabs[orient="vertical"] > #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab[pinned][fadein] {
+    animation: vf-tab-pin-in var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+  }
+
+  #tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox > .tabbrowser-tab:not([pinned])[fadein] {
+    animation: vf-tab-unpin-in var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Shared position/count tracking for sibling & splitter pin/unpin motion
+ *
+ * Independent of [expanded] so hover-expand/collapse never triggers false
+ * slides. Assumes no hidden tabs; regular tabs filter :not([fadein]) so
+ * closing tabs drop out immediately while [height-animating] guards transitions.
+ * -------------------------------------------------------------------------- */
+@property --vf-stock-rows {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --vf-tab-idx {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --vf-unp-count {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+#tabbrowser-tabs[orient="vertical"] {
+  /* Base-5 pinned count (1..29) without a 24-line selector ladder */
+  --vf-pq: 0;
+  --vf-pr: 0;
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:nth-child(5))  { --vf-pq: 5; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:nth-child(10)) { --vf-pq: 10; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:nth-child(15)) { --vf-pq: 15; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:nth-child(20)) { --vf-pq: 20; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:nth-child(25)) { --vf-pq: 25; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:first-child:nth-last-child(5n+1)) { --vf-pr: 1; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:first-child:nth-last-child(5n+2)) { --vf-pr: 2; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:first-child:nth-last-child(5n+3)) { --vf-pr: 3; }
+  &:has(> #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:first-child:nth-last-child(5n+4)) { --vf-pr: 4; }
+  --vf-stock-rows: max(1, var(--vf-pq) + var(--vf-pr));
+  --vf-stock-rows-target: max(1, var(--vf-pq) + var(--vf-pr));
+
+  > #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab[fadein] {
+    --vf-tab-idx: sibling-index();
+    --vf-tab-idx-target: sibling-index();
+  }
+
+  /* Regular tab indices & periphery count via sibling-index(), compensating
+   * for up to 3 simultaneously closing (:not([fadein])) tabs above them. */
+  > #tabbrowser-arrowscrollbox {
+    > .tabbrowser-tab[fadein] { --vf-tab-idx: sibling-index(); --vf-tab-idx-target: sibling-index(); }
+    > .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab[fadein] { --vf-tab-idx: calc(sibling-index() - 1); --vf-tab-idx-target: calc(sibling-index() - 1); }
+    > .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab[fadein] { --vf-tab-idx: calc(sibling-index() - 2); --vf-tab-idx-target: calc(sibling-index() - 2); }
+    > .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab[fadein] { --vf-tab-idx: calc(sibling-index() - 3); --vf-tab-idx-target: calc(sibling-index() - 3); }
+
+    > #tabbrowser-arrowscrollbox-periphery { --vf-unp-count: calc(sibling-index() - 1); --vf-unp-count-target: calc(sibling-index() - 1); }
+    > .tabbrowser-tab:not([fadein]) ~ #tabbrowser-arrowscrollbox-periphery { --vf-unp-count: calc(sibling-index() - 2); --vf-unp-count-target: calc(sibling-index() - 2); }
+    > .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab:not([fadein]) ~ #tabbrowser-arrowscrollbox-periphery { --vf-unp-count: calc(sibling-index() - 3); --vf-unp-count-target: calc(sibling-index() - 3); }
+    > .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab:not([fadein]) ~ .tabbrowser-tab:not([fadein]) ~ #tabbrowser-arrowscrollbox-periphery { --vf-unp-count: calc(sibling-index() - 4); --vf-unp-count-target: calc(sibling-index() - 4); }
+  }
+}
+
+/* Prevent shadow <scrollbox> from clipping boundary tabs translated +/-41px or +/-60px
+ * while non-overflowing; preserve native overflow-y: auto on all overflowing vertical
+ * arrowscrollboxes (including popups and overflowing tab strips). */
+arrowscrollbox[orient="vertical"][overflowing] {
+  --vf-sb-ov-x: hidden;
+  --vf-sb-ov-y: auto;
+  --vf-sb-clip-margin: 0px;
+}
+
+#tabbrowser-tabs[orient="vertical"] > #pinned-tabs-container[orient="vertical"]:not([overflowing]),
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox:not([overflowing]) {
+  --vf-sb-ov-x: clip;
+  --vf-sb-ov-y: clip;
+  --vf-sb-clip-margin: 80px;
+}
+
+:root:active-view-transition #tabbrowser-tabs[orient="vertical"] > #pinned-tabs-container[orient="vertical"]:not([overflowing]),
+:root:active-view-transition #tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox:not([overflowing]) {
+  --vf-sb-clip-margin: 0px;
+}
+
+scrollbox[part="scrollbox"][orient="vertical"] {
+  overflow-x: var(--vf-sb-ov-x, hidden) !important;
+  overflow-y: var(--vf-sb-ov-y, hidden) !important;
+  overflow-clip-margin: var(--vf-sb-clip-margin, 0px) !important;
+}
+
+@media not (prefers-reduced-motion: reduce) {
+  :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"]:not([movingtab]):not(:has(> #pinned-tabs-container[overflowing])) > #vertical-pinned-tabs-splitter {
+    transition: --vf-stock-rows var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    translate: 0 calc((var(--vf-stock-rows) - var(--vf-stock-rows-target)) * var(--tab-height-with-margin-padding, 41px));
+  }
+
+  :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"]:not([movingtab]) > #pinned-tabs-container[orient="vertical"]:not([overflowing]) > .tabbrowser-tab[fadein] {
+    transition: --vf-tab-idx var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    translate: 0 calc((var(--vf-tab-idx) - var(--vf-tab-idx-target)) * var(--tab-height-with-margin-padding, 41px));
+  }
+
+  :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"]:not([movingtab]):not(:has(> #pinned-tabs-container[overflowing])) > #tabbrowser-arrowscrollbox:not(:has(> .tabbrowser-tab:is([height-animating], :not([fadein])))) > .tabbrowser-tab[fadein] {
+    transition:
+      --vf-stock-rows var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)),
+      --vf-tab-idx var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    translate: 0 calc(((var(--vf-stock-rows) - var(--vf-stock-rows-target)) + (var(--vf-tab-idx) - var(--vf-tab-idx-target))) * var(--tab-height-with-margin-padding, 41px));
+  }
+
+  :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"]:not([movingtab]):not(:has(> #pinned-tabs-container[overflowing])) > #tabbrowser-arrowscrollbox:not(:has(> .tabbrowser-tab:is([height-animating], :not([fadein])))) > #tabbrowser-arrowscrollbox-periphery {
+    transition:
+      --vf-stock-rows var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)),
+      --vf-unp-count var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    translate: 0 calc(((var(--vf-stock-rows) - var(--vf-stock-rows-target)) + (var(--vf-unp-count) - var(--vf-unp-count-target))) * var(--tab-height-with-margin-padding, 41px));
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Bottom sidebar tool icons (<sidebar-main> shadow DOM) expand/collapse motion
+ *
+ * Gecko's View Transitions skip elements inside <sidebar-main>'s shadow root,
+ * while USER_SHEET rules run live inside ::view-transition-new(sidebar-launcher).
+ * Keep @property top-level so Gecko registers it for transitions.
+ * -------------------------------------------------------------------------- */
+@property --vf-tools-exp {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@media -moz-pref("sidebar.verticalTabs") and (not (prefers-reduced-motion: reduce)) {
+  /* Allow tool icons to glide above the expanded bottom bar without clipping;
+   * keep [overflowing] strictly clipped so expand-on-hover hides collapsed icons. */
+  .buttons-wrapper:not([overflowing]),
+  button-group.tools-and-extensions.actions-list:not(.overflow-button):not([overflowing="true"]) {
+    overflow-clip-margin: 320px !important;
+  }
+
+  button-group.tools-and-extensions.actions-list:not(.overflow-button) {
+    --vf-tools-exp: 0;
+    --vf-tools-cols: 6;
+    --vf-tools-step: 36px;
+    --vf-tools-dir: 1;
+    transition: --vf-tools-exp var(--sidebar-motion-duration-exit, 160ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+
+    &:-moz-locale-dir(rtl) {
+      --vf-tools-dir: -1;
+    }
+
+    @media -moz-pref("browser.nova.enabled") {
+      --vf-tools-cols: 5;
+      --vf-tools-step: 44.5px;
+    }
+
+    &[orientation="horizontal"] {
+      --vf-tools-exp: 1;
+      transition-duration: var(--sidebar-motion-duration-enter, 200ms);
+    }
+
+    @media -moz-pref("sidebar.visibility", "expand-on-hover") {
+      &,
+      &[orientation="horizontal"] {
+        transition-duration: var(--sidebar-expand-on-hover-duration, 200ms);
+      }
+    }
+
+    > moz-button {
+      --vf-ti: calc(sibling-index() - 1);
+      --vf-tn: sibling-count();
+      --vf-tc: mod(var(--vf-ti), var(--vf-tools-cols));
+      --vf-tr: round(down, var(--vf-ti) / var(--vf-tools-cols), 1);
+      --vf-tdx: calc(var(--vf-tools-dir) * var(--vf-tc) * var(--vf-tools-step));
+    }
+  }
+
+  /* always-show: 2D glide between collapsed vertical stack and expanded horizontal grid */
+  @media not -moz-pref("sidebar.visibility", "expand-on-hover") {
+    button-group.tools-and-extensions.actions-list:not(.overflow-button) > moz-button {
+      --vf-tdy: calc((var(--vf-tn) - 1 - var(--vf-ti)) * 35px - var(--vf-tr) * var(--vf-tools-step));
+    }
+
+    button-group.tools-and-extensions.actions-list:not(.overflow-button)[orientation="horizontal"] > moz-button {
+      translate:
+        calc((1 - var(--vf-tools-exp)) * -1 * var(--vf-tdx))
+        calc((1 - var(--vf-tools-exp)) * -1 * var(--vf-tdy));
+    }
+
+    button-group.tools-and-extensions.actions-list:not(.overflow-button)[orientation="vertical"]:not([overflowing="true"]) > moz-button {
+      translate:
+        calc(var(--vf-tools-exp) * var(--vf-tdx))
+        calc(var(--vf-tools-exp) * var(--vf-tdy));
+    }
+  }
+
+  /* expand-on-hover: fan out from the bottom-left >> origin with opacity fade */
+  @media -moz-pref("sidebar.visibility", "expand-on-hover") {
+    button-group.tools-and-extensions.actions-list:not(.overflow-button) > moz-button {
+      --vf-tdy: calc(-1 * var(--vf-tr) * var(--vf-tools-step));
+    }
+
+    button-group.tools-and-extensions.actions-list:not(.overflow-button)[orientation="horizontal"] > moz-button {
+      translate:
+        calc((1 - var(--vf-tools-exp)) * -1 * var(--vf-tdx))
+        calc((1 - var(--vf-tools-exp)) * -1 * var(--vf-tdy));
+      opacity: var(--vf-tools-exp);
+    }
   }
 }

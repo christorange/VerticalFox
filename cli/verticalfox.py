@@ -263,7 +263,8 @@ def _selected_files(manifest: dict[str, Any], features: list[str]) -> tuple[list
     unknown = [fid for fid in features if fid not in feat_map]
     if unknown:
         raise ValueError(f"Unknown feature(s): {', '.join(unknown)}. Valid: {', '.join(feat_map)}")
-    selected_set = set(features)
+    required_ids = {f["id"] for f in manifest.get("features", []) if f.get("required")}
+    selected_set = set(features) | required_ids
     ordered_ids: list[str] = []
     chrome_files: list[str] = []
     content_files: list[str] = []
@@ -384,7 +385,7 @@ def install_to_profile(
 
     manifest, files_map, origin = load_source(source_dir=source_dir, repo=repo, ref=ref, remote=remote)
     if features is None:
-        features = [f["id"] for f in manifest.get("features", []) if f.get("default")]
+        features = [f["id"] for f in manifest.get("features", []) if f.get("required") or f.get("default")]
 
     ordered_ids, chrome_files, content_files = _selected_files(manifest, features)
 
@@ -579,24 +580,33 @@ def _prompt_profile(firefox_root: Path | None = None) -> Path:
 
 def _prompt_features(manifest: dict[str, Any], initial_ids: list[str] | None = None) -> list[str]:
     feats = manifest.get("features", [])
+    required_feats = [f for f in feats if f.get("required")]
+    optional_feats = [f for f in feats if not f.get("required")]
     if initial_ids is None:
-        selected = {f["id"] for f in feats if f.get("default")}
+        selected = {f["id"] for f in optional_feats if f.get("default")}
     else:
         selected = set(initial_ids)
 
     while True:
-        print("\nFeatures (enter numbers separated by spaces to toggle, Enter to confirm):")
-        for i, f in enumerate(feats, 1):
+        if required_feats:
+            print("\nAlways on:")
+            for f in required_feats:
+                print(f"  [x] {f['id']} — {f['name']}")
+                print(f"      {f['description']}")
+        if not optional_feats:
+            return [f["id"] for f in required_feats]
+        print("\nOptional features (enter numbers separated by spaces to toggle, Enter to confirm):")
+        for i, f in enumerate(optional_feats, 1):
             mark = "x" if f["id"] in selected else " "
             tag = " [default]" if f.get("default") else ""
             print(f"  {i}. [{mark}] {f['id']}{tag} — {f['name']}")
             print(f"        {f['description']}")
         raw = input("Toggle / Enter to continue: ").strip()
         if not raw:
-            return [f["id"] for f in feats if f["id"] in selected]
+            return [f["id"] for f in feats if f.get("required") or f["id"] in selected]
         for tok in re.split(r"[\s,]+", raw):
-            if tok.isdigit() and 1 <= int(tok) <= len(feats):
-                fid = feats[int(tok) - 1]["id"]
+            if tok.isdigit() and 1 <= int(tok) <= len(optional_feats):
+                fid = optional_feats[int(tok) - 1]["id"]
                 if fid in selected:
                     selected.remove(fid)
                 else:

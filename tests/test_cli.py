@@ -142,6 +142,18 @@ Path=Profiles/abc.default
         idx2 = (self.profile / "chrome" / "verticalfox" / "index.css").read_text(encoding="utf-8")
         self.assertNotIn("features/arc-pinned-tabs.css", idx2)
 
+    def test_required_motion_always_enabled(self) -> None:
+        res = install_to_profile(self.profile, features=["arc-pinned-tabs"], source_dir=ROOT)
+        self.assertEqual(res["config"]["features"], ["sidebar-motion", "arc-pinned-tabs"])
+        idx = (self.profile / "chrome" / "verticalfox" / "index.css").read_text(encoding="utf-8")
+        self.assertLess(idx.index("features/sidebar-motion.css"), idx.index("features/arc-pinned-tabs.css"))
+
+        res2 = configure_profile(self.profile, [])
+        self.assertEqual(res2["config"]["features"], ["sidebar-motion"])
+        idx2 = (self.profile / "chrome" / "verticalfox" / "index.css").read_text(encoding="utf-8")
+        self.assertIn("features/sidebar-motion.css", idx2)
+        self.assertNotIn("features/arc-pinned-tabs.css", idx2)
+
     def test_update_backup_and_rollback(self) -> None:
         (self.profile / "compatibility.ini").write_text("[Compatibility]\nLastVersion=162.0.1_x\n", encoding="utf-8")
         install_to_profile(self.profile, features=["sidebar-motion", "arc-pinned-tabs"], source_dir=ROOT)

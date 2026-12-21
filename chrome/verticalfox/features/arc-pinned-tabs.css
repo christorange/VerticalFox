@@ -5,172 +5,17 @@
  * buttons (full-width when 1 tab is pinned) using Firefox's native active
  * theme tokens, while leaving the collapsed icon rail unchanged.
  *
- * Overrides #pinned-tabs-container's whole-container View Transition from
- * sidebar-motion.css so each pinned card (.vf-pin-bg) and icon (.vf-pin-icon)
- * morphs continuously between the 1-column circular rail and 2-column grid.
+ * Builds on the always-on base layer in sidebar-motion.css: overrides
+ * #pinned-tabs-container's View Transition for per-card (.vf-pin-bg) and
+ * per-icon (.vf-pin-icon) morphing, derives 2-column row counts from
+ * --vf-stock-rows-target, and adds 2D sibling reflow for pinned tiles.
  */
 
-/* --------------------------------------------------------------------------
- * Expanded pinned-tabs container: pass grid tokens into arrowscrollbox shadow DOM
- * Note: In Firefox userChrome.css (USER_SHEET origin), ::part() selectors are
- * ignored; inherited CSS custom properties cross the shadow boundary into
- * slot[part~="items-wrapper"] cleanly.
- * -------------------------------------------------------------------------- */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] {
-  --vf-pinned-tile-height: 52px;
-  --vf-pinned-tile-radius: 12px;
-  --vf-pinned-icon-size: 22px;
-  --vf-pinned-gap: 8px;
-  --vf-pinned-padding-inline: 10px;
-
-  --vf-pinned-slot-display: grid;
-  --vf-pinned-slot-cols: repeat(2, minmax(0, 1fr));
-  --vf-pinned-slot-rows: var(--vf-pinned-tile-height);
-  --vf-pinned-slot-gap: var(--vf-pinned-gap);
-  --vf-pinned-slot-pad-inline: var(--vf-pinned-padding-inline);
-  --vf-pinned-slot-pad-block: 8px 6px;
-
-  grid-template-columns: none !important;
-  min-height: calc(var(--vf-pinned-tile-height) + 14px) !important;
-  padding-block: 0 !important;
-}
-
-/* Consumed inside shadow DOM only when variables are set on expanded pinned container */
-scrollbox[orient="vertical"] > slot[part~="items-wrapper"] {
-  display: var(--vf-pinned-slot-display, flex) !important;
-  grid-template-columns: var(--vf-pinned-slot-cols, none) !important;
-  grid-auto-rows: var(--vf-pinned-slot-rows, auto) !important;
-  gap: var(--vf-pinned-slot-gap, 0px) !important;
-  padding-inline: var(--vf-pinned-slot-pad-inline, 0px) !important;
-  padding-block: var(--vf-pinned-slot-pad-block, 0px) !important;
-  box-sizing: border-box !important;
-}
-
-/* Individual pinned tab tile */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab {
-  --tab-min-height: var(--vf-pinned-tile-height);
-  padding: 0 !important;
-  margin: 0 !important;
-  width: auto !important;
-  min-width: 0 !important;
-  max-width: none !important;
-  height: var(--vf-pinned-tile-height) !important;
-  min-height: var(--vf-pinned-tile-height) !important;
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr) !important;
-  grid-template-rows: minmax(0, 1fr) !important;
-}
-
-/* When only one visible pinned tab exists, span the full row */
-#tabbrowser-tabs[orient="vertical"][expanded]
-  > #pinned-tabs-container[orient="vertical"]
-  .tabbrowser-tab:nth-child(1 of .tabbrowser-tab:not([hidden])):nth-last-child(1 of .tabbrowser-tab:not([hidden])) {
-  grid-column: 1 / -1 !important;
-}
-
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-stack {
-  width: 100% !important;
-  height: 100% !important;
-  min-block-size: 0 !important;
-}
-
-/* Tile surface geometry & press feedback (inherits Firefox's active theme colors) */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-background {
-  position: relative !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 100% !important;
-  border-radius: var(--vf-pinned-tile-radius) !important;
-  box-sizing: border-box !important;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    box-shadow 140ms ease,
-    transform 120ms ease !important;
-}
-
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab:active > .tab-stack > .tab-background {
-  transform: scale(0.98) !important;
-}
-
-/* Keep icons crisp & centered — neutralize Firefox's expanded contain rule */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-content {
-  contain: none !important;
-  contain-intrinsic-block-size: auto !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 0 !important;
-  position: relative !important;
-  background-image: none !important;
-}
-
-/* Reposition titlechanged / attention indicator cleanly at bottom-center of tile */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab > .tab-stack > .tab-content:is([attention], [titlechanged]):not([selected]) {
-  background-image: radial-gradient(
-    circle,
-    var(--tab-attention-dot-color),
-    var(--tab-attention-dot-color) 2px,
-    transparent 2px
-  ) !important;
-  background-size: 4px 4px !important;
-  background-repeat: no-repeat !important;
-  background-position: center bottom 6px !important;
-}
-
-/* Hide tab labels & close buttons inside Arc pinned tiles */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-label-container,
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-close-button {
-  display: none !important;
-}
-
-/* Enlarge & center favicon */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-icon-stack {
-  margin: 0 !important;
-  padding: 0 !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-icon-image {
-  --icon-size: var(--vf-pinned-icon-size);
-  width: var(--vf-pinned-icon-size) !important;
-  height: var(--vf-pinned-icon-size) !important;
-  min-width: var(--vf-pinned-icon-size) !important;
-  min-height: var(--vf-pinned-icon-size) !important;
-  margin: 0 !important;
-  margin-inline-end: 0 !important;
-  object-fit: contain !important;
-}
-
-/* Keep audio indicator neatly pinned in the top-right corner of the tile */
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-audio-button,
-#tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-icon-overlay:is([soundplaying], [muted], [activemedia-blocked]) {
-  position: absolute !important;
-  top: 5px !important;
-  inset-inline-end: 5px !important;
-  margin: 0 !important;
-}
-
-/* Slight breathing room on divider below expanded pinned tiles */
-#tabbrowser-tabs[orient="vertical"][expanded] > #vertical-pinned-tabs-splitter {
-  margin-block: 4px !important;
-}
-
-/* --------------------------------------------------------------------------
- * Per-card & per-icon View Transition morph for Arc pinned tiles
- * (Re-declared keyframes keep this file safe even if loaded standalone.)
- * -------------------------------------------------------------------------- */
+/* Top-level @keyframes and @property declarations must remain outside @media
+ * so Gecko registers them for smooth Arc transitions when enabled. */
 @keyframes vf-pin-radius-expand {
   from {
-    border-radius: 16px;
+    border-radius: 26px;
   }
   to {
     border-radius: 12px;
@@ -182,106 +27,375 @@ scrollbox[orient="vertical"] > slot[part~="items-wrapper"] {
     border-radius: 12px;
   }
   to {
-    border-radius: 16px;
+    border-radius: 26px;
   }
 }
 
-@keyframes vf-vt-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
+@property --vf-arc-rows {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
 }
 
-@keyframes vf-vt-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+@property --vf-tile-col {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
 }
 
-:root[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"] {
-  /* Override sidebar-motion's whole-container vf-pinned snapshot so each
-   * pinned card and icon morphs individually between 1-col and 2-col layout. */
-  > #pinned-tabs-container[orient="vertical"] {
-    view-transition-name: none;
-  }
-
-  > #pinned-tabs-container[orient="vertical"] .tab-background {
-    view-transition-name: match-element;
-    view-transition-class: vf-pin-bg;
-  }
-
-  > #pinned-tabs-container[orient="vertical"] .tab-icon-image {
-    view-transition-name: match-element;
-    view-transition-class: vf-pin-icon;
-  }
+@property --vf-tile-row {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
 }
 
-:root:active-view-transition-type(expand-on-hover) {
-  &::view-transition-group(.vf-pin-bg),
-  &::view-transition-group(.vf-pin-icon) {
-    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
-    animation-timing-function: var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+@media (not -moz-pref("verticalfox.arc-style-pinned-tabs", false)) {
+  /* --------------------------------------------------------------------------
+   * Expanded pinned-tabs container: pass flex-wrap tokens into arrowscrollbox shadow DOM
+   * Note: In Firefox userChrome.css (USER_SHEET origin), ::part() selectors are
+   * ignored; inherited CSS custom properties cross the shadow boundary into
+   * slot[part~="items-wrapper"] cleanly. Flex-wrap enables smooth width transitions
+   * between 1-tab full-row and 2-column layouts.
+   * -------------------------------------------------------------------------- */
+  /* Shared Arc row metrics so both #pinned-tabs-container and
+   * #tabbrowser-arrowscrollbox inherit --vf-pin-row-height cleanly. */
+  #tabbrowser-tabs[orient="vertical"][expanded] {
+    --vf-pinned-tile-height: 52px;
+    --vf-pinned-gap: 8px;
+    --vf-pin-row-height: calc(var(--vf-pinned-tile-height) + var(--vf-pinned-gap));
   }
 
-  &::view-transition-group(.vf-pin-bg) {
-    z-index: 4;
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] {
+    --vf-pinned-tile-radius: 12px;
+    --vf-pinned-icon-size: 22px;
+    --vf-pinned-padding-inline: 10px;
+    --vf-pin-col2-shift: calc(-50% - var(--vf-pinned-gap) / 2);
+
+    --vf-pinned-slot-display: flex;
+    --vf-pinned-slot-dir: row;
+    --vf-pinned-slot-wrap: wrap;
+    --vf-pinned-slot-align: flex-start;
+    --vf-pinned-slot-gap: var(--vf-pinned-gap);
+    --vf-pinned-slot-pad-inline: var(--vf-pinned-padding-inline);
+    --vf-pinned-slot-pad-block: 8px 6px;
+
+    grid-template-columns: none !important;
+    min-height: calc(var(--vf-pinned-tile-height) + 14px) !important;
+    padding-block: 0 !important;
   }
 
-  &::view-transition-group(.vf-pin-icon) {
-    z-index: 5;
+  /* Consumed inside shadow DOM only when variables are set on expanded pinned container */
+  scrollbox[orient="vertical"] > slot[part~="items-wrapper"] {
+    display: var(--vf-pinned-slot-display, flex) !important;
+    flex-direction: var(--vf-pinned-slot-dir, column) !important;
+    flex-wrap: var(--vf-pinned-slot-wrap, nowrap) !important;
+    align-content: var(--vf-pinned-slot-align, stretch) !important;
+    gap: var(--vf-pinned-slot-gap, 0px) !important;
+    padding-inline: var(--vf-pinned-slot-pad-inline, 0px) !important;
+    padding-block: var(--vf-pinned-slot-pad-block, 0px) !important;
+    box-sizing: border-box !important;
   }
 
-  /* Pinned tab icon container shape morph: rounded rectangle (12px) <-> circle (16px on 32x32) */
-  &::view-transition-image-pair(.vf-pin-bg) {
-    overflow: clip;
-    isolation: isolate;
-    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
-    animation-timing-function: var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
-    animation-fill-mode: both;
+  /* Individual pinned tab tile (leave margin-bottom & margin-inline-start non-!important for animations) */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab {
+    --tab-min-height: var(--vf-pinned-tile-height);
+    flex: 0 0 auto !important;
+    padding: 0 !important;
+    margin-top: 0 !important;
+    margin-inline-end: 0 !important;
+    margin-inline-start: 0;
+    margin-bottom: 0;
+    width: calc(50% - var(--vf-pinned-gap) / 2) !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: var(--vf-pinned-tile-height) !important;
+    min-height: var(--vf-pinned-tile-height) !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
   }
 
-  &:active-view-transition-type(expand)::view-transition-image-pair(.vf-pin-bg) {
-    animation-name: vf-pin-radius-expand;
+  /* When only one pinned tab exists, span the full row */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab:only-child {
+    width: 100% !important;
   }
 
-  &:active-view-transition-type(collapse)::view-transition-image-pair(.vf-pin-bg) {
-    animation-name: vf-pin-radius-collapse;
+  @media not (prefers-reduced-motion: reduce) {
+    :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab {
+      transition: width var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    }
   }
 
-  &::view-transition-old(.vf-pin-bg),
-  &::view-transition-new(.vf-pin-bg) {
-    inline-size: 100%;
-    block-size: 100%;
-    mix-blend-mode: plus-lighter;
-    animation-duration: var(--sidebar-expand-on-hover-duration, 200ms);
-    animation-timing-function: ease-in-out;
-    animation-fill-mode: both;
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-stack {
+    width: 100% !important;
+    height: 100% !important;
+    min-block-size: 0 !important;
   }
 
-  &::view-transition-old(.vf-pin-bg) {
-    animation-name: vf-vt-fade-out;
+  /* Tile surface geometry & press feedback (inherits Firefox's active theme colors) */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-background {
+    position: relative !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 100% !important;
+    border-radius: var(--vf-pinned-tile-radius) !important;
+    box-sizing: border-box !important;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      transform 120ms ease !important;
   }
 
-  &::view-transition-new(.vf-pin-bg) {
-    animation-name: vf-vt-fade-in;
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab:active > .tab-stack > .tab-background {
+    transform: scale(0.98) !important;
   }
 
-  /* Pinned tab icons: pure geometric glide + scale with zero fade */
-  &::view-transition-old(.vf-pin-icon),
-  &::view-transition-new(.vf-pin-icon) {
-    inline-size: 100%;
-    block-size: 100%;
-    animation: none;
+  /* Keep icons crisp & centered — neutralize Firefox's expanded contain rule */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-content {
+    contain: none !important;
+    contain-intrinsic-block-size: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    position: relative !important;
+    background-image: none !important;
   }
 
-  &:active-view-transition-type(expand)::view-transition-old(.vf-pin-icon),
-  &:active-view-transition-type(collapse)::view-transition-new(.vf-pin-icon) {
-    display: none;
+  /* Reposition titlechanged / attention indicator cleanly at bottom-center of tile */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tabbrowser-tab > .tab-stack > .tab-content:is([attention], [titlechanged]):not([selected]) {
+    background-image: radial-gradient(
+      circle,
+      var(--tab-attention-dot-color),
+      var(--tab-attention-dot-color) 2px,
+      transparent 2px
+    ) !important;
+    background-size: 4px 4px !important;
+    background-repeat: no-repeat !important;
+    background-position: center bottom 6px !important;
+  }
+
+  /* Hide tab labels & close buttons inside Arc pinned tiles */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-label-container,
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-close-button {
+    display: none !important;
+  }
+
+  /* Enlarge & center favicon */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-icon-stack {
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-icon-image {
+    --icon-size: var(--vf-pinned-icon-size);
+    width: var(--vf-pinned-icon-size) !important;
+    height: var(--vf-pinned-icon-size) !important;
+    min-width: var(--vf-pinned-icon-size) !important;
+    min-height: var(--vf-pinned-icon-size) !important;
+    margin: 0 !important;
+    margin-inline-end: 0 !important;
+    object-fit: contain !important;
+  }
+
+  /* Keep audio indicator neatly pinned in the top-right corner of the tile */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-audio-button,
+  #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container[orient="vertical"] .tab-icon-overlay:is([soundplaying], [muted], [activemedia-blocked]) {
+    position: absolute !important;
+    top: 5px !important;
+    inset-inline-end: 5px !important;
+    margin: 0 !important;
+  }
+
+  /* Slight breathing room on divider below expanded pinned tiles */
+  #tabbrowser-tabs[orient="vertical"][expanded] > #vertical-pinned-tabs-splitter {
+    margin-block: 4px !important;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Per-card & per-icon View Transition morph for Arc pinned tiles
+   * (Reuses vf-vt-fade-* and --vf-vt-dur from sidebar-motion.css.)
+   * -------------------------------------------------------------------------- */
+
+  @media -moz-pref("sidebar.verticalTabs") {
+    #tabbrowser-tabs[orient="vertical"] {
+      /* Override sidebar-motion's whole-container vf-pinned snapshot so each
+       * pinned card and icon morphs individually between 1-col and 2-col layout. */
+      > #pinned-tabs-container[orient="vertical"] {
+        view-transition-name: none;
+      }
+
+      > #pinned-tabs-container[orient="vertical"] .tab-background {
+        view-transition-name: match-element;
+        view-transition-class: vf-pin-bg;
+      }
+
+      > #pinned-tabs-container[orient="vertical"] .tab-icon-image {
+        view-transition-name: match-element;
+        view-transition-class: vf-pin-icon;
+      }
+    }
+  }
+
+  /* Guard non-expand/collapse View Transitions (e.g. panel-open/panel-close)
+   * against cross-fading or doubling up translucent backgrounds. */
+  :root:not(:active-view-transition-type(expand-on-hover, expand, collapse)) {
+    &::view-transition-old(.vf-pin-bg),
+    &::view-transition-old(.vf-pin-icon) {
+      display: none;
+    }
+
+    &::view-transition-new(.vf-pin-bg),
+    &::view-transition-new(.vf-pin-icon) {
+      animation: none;
+    }
+  }
+
+  :root:active-view-transition-type(expand-on-hover, expand, collapse) {
+    &::view-transition-group(.vf-pin-bg),
+    &::view-transition-group(.vf-pin-icon) {
+      animation-duration: var(--vf-vt-dur, 200ms);
+      animation-timing-function: var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+    }
+
+    &::view-transition-group(.vf-pin-bg) {
+      z-index: 4;
+    }
+
+    &::view-transition-group(.vf-pin-icon) {
+      z-index: 5;
+    }
+
+    /* Pinned tab icon container shape morph: pill/circle (26px) <-> rounded rectangle (12px) */
+    &::view-transition-image-pair(.vf-pin-bg) {
+      overflow: clip;
+      isolation: isolate;
+      animation-duration: var(--vf-vt-dur, 200ms);
+      animation-timing-function: ease-in-out;
+      animation-fill-mode: both;
+    }
+
+    &:active-view-transition-type(expand)::view-transition-image-pair(.vf-pin-bg) {
+      animation-name: vf-pin-radius-expand;
+    }
+
+    &:active-view-transition-type(collapse)::view-transition-image-pair(.vf-pin-bg) {
+      animation-name: vf-pin-radius-collapse;
+    }
+
+    &::view-transition-old(.vf-pin-bg),
+    &::view-transition-new(.vf-pin-bg) {
+      inline-size: 100%;
+      block-size: 100%;
+      mix-blend-mode: plus-lighter;
+      animation-duration: var(--vf-vt-dur, 200ms);
+      animation-timing-function: ease-in-out;
+      animation-fill-mode: both;
+    }
+
+    &::view-transition-old(.vf-pin-bg) {
+      animation-name: vf-vt-fade-out;
+    }
+
+    &::view-transition-new(.vf-pin-bg) {
+      animation-name: vf-vt-fade-in;
+    }
+
+    /* Pinned tab icons: pure geometric glide + scale with zero fade */
+    &::view-transition-old(.vf-pin-icon),
+    &::view-transition-new(.vf-pin-icon) {
+      inline-size: 100%;
+      block-size: 100%;
+      animation: none;
+    }
+
+    &:active-view-transition-type(expand)::view-transition-old(.vf-pin-icon),
+    &:active-view-transition-type(collapse)::view-transition-new(.vf-pin-icon) {
+      display: none;
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * Arc overrides for always-on pin/unpin animations from sidebar-motion.css
+   * -------------------------------------------------------------------------- */
+
+  /* Arc expanded even -> odd unpin: splitter stays put while regular tabs slide down +41px,
+   * so uncover the unpinned tab top-to-bottom as the gap opens downward. */
+  #tabbrowser-tabs[orient="vertical"][expanded]:has(
+    > #pinned-tabs-container[orient="vertical"]
+    > .tabbrowser-tab[fadein]:first-child:nth-last-child(odd)
+  ) > #tabbrowser-arrowscrollbox > .tabbrowser-tab[fadein]:not([pinned], [height-animating]):nth-child(1 of .tabbrowser-tab[fadein]) {
+    --vf-unpin-clip: inset(0 0 100% 0);
+  }
+
+  /* Keep the 2nd pinned tile on row 1 while tile 1 transitions from 100% to 50%
+   * without changing animation-name (prevents replay on tile 2 during 2 <-> 3). */
+  #tabbrowser-tabs[orient="vertical"][expanded]
+    > #pinned-tabs-container[orient="vertical"]
+    > .tabbrowser-tab[pinned][fadein]:nth-child(2):last-child {
+    --vf-pin-ms: var(--vf-pin-col2-shift, 0px);
+    --vf-pin-clip: inset(0 0 0 100%);
+  }
+
+  /* Derived 2-column row count & 2D tile coordinates (reuses --vf-stock-rows-target
+   * from sidebar-motion.css; assumes no hidden pinned tabs). */
+
+  #tabbrowser-tabs[orient="vertical"] {
+    --vf-arc-rows: round(up, var(--vf-stock-rows-target) / 2, 1);
+    --vf-arc-rows-target: round(up, var(--vf-stock-rows-target) / 2, 1);
+
+    > #pinned-tabs-container[orient="vertical"] > .tabbrowser-tab[fadein] {
+      --vf-tile-col: mod(sibling-index() - 1, 2);
+      --vf-tile-col-target: mod(sibling-index() - 1, 2);
+      --vf-tile-row: round(down, (sibling-index() - 1) / 2, 1);
+      --vf-tile-row-target: round(down, (sibling-index() - 1) / 2, 1);
+    }
+  }
+
+  @media not (prefers-reduced-motion: reduce) {
+    :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"][expanded]:not([movingtab]):not(:has(> #pinned-tabs-container[overflowing])) > #vertical-pinned-tabs-splitter {
+      transition: --vf-arc-rows var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+      translate: 0 calc((var(--vf-arc-rows) - var(--vf-arc-rows-target)) * var(--vf-pin-row-height, 60px));
+    }
+
+    :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"][expanded]:not([movingtab]) > #pinned-tabs-container[orient="vertical"]:not([overflowing]) > .tabbrowser-tab[fadein] {
+      transition:
+        width var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)),
+        --vf-tile-col var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)),
+        --vf-tile-row var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+      translate:
+        calc((var(--vf-tile-col) - var(--vf-tile-col-target)) * (100% + var(--vf-pinned-gap, 8px)))
+        calc((var(--vf-tile-row) - var(--vf-tile-row-target)) * var(--vf-pin-row-height, 60px));
+    }
+
+    :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"][expanded]:not([movingtab]):not(:has(> #pinned-tabs-container[overflowing])) > #tabbrowser-arrowscrollbox:not(:has(> .tabbrowser-tab:is([height-animating], :not([fadein])))) > .tabbrowser-tab[fadein] {
+      transition:
+        --vf-arc-rows var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)),
+        --vf-tab-idx var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+      translate: 0 calc(
+        (var(--vf-arc-rows) - var(--vf-arc-rows-target)) * var(--vf-pin-row-height, 60px) +
+        (var(--vf-tab-idx) - var(--vf-tab-idx-target)) * var(--tab-height-with-margin-padding, 41px)
+      );
+    }
+
+    :root:not(:active-view-transition) #tabbrowser-tabs[orient="vertical"][expanded]:not([movingtab]):not(:has(> #pinned-tabs-container[overflowing])) > #tabbrowser-arrowscrollbox:not(:has(> .tabbrowser-tab:is([height-animating], :not([fadein])))) > #tabbrowser-arrowscrollbox-periphery {
+      transition:
+        --vf-arc-rows var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)),
+        --vf-unp-count var(--sidebar-motion-duration-enter, 200ms) var(--sidebar-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+      translate: 0 calc(
+        (var(--vf-arc-rows) - var(--vf-arc-rows-target)) * var(--vf-pin-row-height, 60px) +
+        (var(--vf-unp-count) - var(--vf-unp-count-target)) * var(--tab-height-with-margin-padding, 41px)
+      );
+    }
   }
 }

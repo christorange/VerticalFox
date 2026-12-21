@@ -13,8 +13,9 @@
     {
       "id": "sidebar-motion",
       "name": "Smooth Sidebar Motion",
-      "description": "Eliminates final-frame snaps on hover-expand/collapse for pinned tabs, unpinned tabs, titles, and the splitter.",
+      "description": "Always-on base motion layer: smooth hover/button expand-collapse View Transitions plus pin/unpin tab and splitter animations.",
       "default": true,
+      "required": true,
       "chrome": ["features/sidebar-motion.css"],
       "content": []
     },

@@ -385,7 +385,10 @@ user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
 user_pref("browser.newtabpage.activity-stream.showSponsored", false);
 user_pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
 user_pref("toolkit.telemetry.enabled", false);
+user_pref("browser.aboutConfig.showWarning", false);
 """
+    if features and "arc-pinned-tabs" in features:
+        user_js += 'user_pref("verticalfox.arc-style-pinned-tabs", true);\n'
     (profile_dir / "user.js").write_text(user_js.strip() + "\n", encoding="utf-8")
     if features is not None:
         install_to_profile(profile_dir, features=features, source_dir=ROOT, write_prefs=False, backup=False)
@@ -688,6 +691,28 @@ def run_variant(variant_name: str, theme: str, features: list[str] | None) -> di
         expanded = client.exec_script(DOM_PROBE_SCRIPT)
         (out_dir / "03_expanded.png").write_bytes(client.screenshot_png())
 
+        # Live about:config toggle probe for arc-pinned-tabs
+        arc_pref_toggle_probe: dict[str, Any] = {}
+        if features and "arc-pinned-tabs" in features:
+            read_arc_state_js = r"""
+                const pin = document.getElementById("pinned-tabs-container");
+                const t0 = pin.querySelector(".tabbrowser-tab");
+                const bg = t0.querySelector(".tab-background");
+                const lbl = t0.querySelector(".tab-label-container");
+                return {
+                  pinVT: getComputedStyle(pin).viewTransitionName,
+                  bgRad: getComputedStyle(bg).borderTopLeftRadius,
+                  lblDisp: getComputedStyle(lbl).display,
+                };
+            """
+            client.exec_script('Services.prefs.setBoolPref("verticalfox.arc-style-pinned-tabs", false);')
+            time.sleep(0.15)
+            disabled_state = client.exec_script(read_arc_state_js)
+            client.exec_script('Services.prefs.setBoolPref("verticalfox.arc-style-pinned-tabs", true);')
+            time.sleep(0.15)
+            enabled_state = client.exec_script(read_arc_state_js)
+            arc_pref_toggle_probe = {"disabled": disabled_state, "enabled": enabled_state}
+
         # Hover the first unselected pinned tile (index 0: GitHub) while staying expanded
         tile0 = expanded["pinnedTabs"][0]["rect"]
         cx = tile0["x"] + tile0["width"] / 2.0
@@ -702,6 +727,399 @@ def run_variant(variant_name: str, theme: str, features: list[str] | None) -> di
         wait_for_expand_state(client, False)
         collapsed_after = client.exec_script(DOM_PROBE_SCRIPT)
         (out_dir / "05_collapsed_after.png").write_bytes(client.screenshot_png())
+
+        # Toolbar-button expand View Transition probe (runs with all 6 pinned tabs present)
+        button_expand_vt: list[dict[str, Any]] = []
+        if features and "arc-pinned-tabs" in features:
+            client.exec_script("SidebarController.handleToolbarButtonClick();")
+            for _ in range(14):
+                pairs = client.exec_script(
+                    r"""
+                    const anims = document.getAnimations().filter(
+                      a => a.effect?.pseudoElement?.startsWith("::view-transition-image-pair(-ua-")
+                        && a.animationName === "vf-pin-radius-expand"
+                    );
+                    if (!anims.length) return [];
+                    return anims.map(a => ({
+                      pseudo: a.effect.pseudoElement,
+                      name: a.animationName,
+                      kf: (a.effect.getKeyframes ? a.effect.getKeyframes() : []).map(k => ({
+                        borderTopLeftRadius: k.borderTopLeftRadius || null,
+                      })),
+                    }));
+                    """
+                )
+                if pairs:
+                    button_expand_vt = pairs
+                    break
+                time.sleep(0.015)
+            time.sleep(0.30)
+            client.exec_script("SidebarController.handleToolbarButtonClick();")
+            time.sleep(0.25)
+
+        # Pin / unpin entrance & sibling trajectory probe (expanded view)
+        # Starts with 6 pinned (P0..P5) + 4 unpinned (U0..U3), ends back at 6 + 4.
+        client.move_pointer(25, 200, duration_ms=20)
+        wait_for_expand_state(client, True)
+        time.sleep(0.25)
+        unpin_6_to_5 = client.exec_script(
+            r"""
+            const pins = document.querySelectorAll("#pinned-tabs-container > .tabbrowser-tab");
+            const unps = document.querySelectorAll("#tabbrowser-arrowscrollbox > .tabbrowser-tab");
+            const split = document.getElementById("vertical-pinned-tabs-splitter");
+            const p1 = pins[1];
+            const p2 = pins[2];
+            const p3 = pins[3];
+            const u0 = unps[0];
+            window.__vfProbeP1 = p1;
+            window.__vfProbeP2 = p2;
+            window.__vfProbeP3 = p3;
+            window.__vfProbeU0 = u0;
+            window.__vfProbeU1 = unps[1];
+            const p2r = p2.getBoundingClientRect();
+            const p3r = p3.getBoundingClientRect();
+            const beforeY = u0.getBoundingClientRect().y;
+            const splitBeforeY = split.getBoundingClientRect().y;
+            gBrowser.unpinTab(p1);
+            const p2t0 = p2.getBoundingClientRect();
+            const p3t0 = p3.getBoundingClientRect();
+            const t0Y = u0.getBoundingClientRect().y;
+            const splitT0Y = split.getBoundingClientRect().y;
+            const anims = p1.getAnimations().map(a => ({
+              name: a.animationName,
+              state: a.playState,
+              hasOpacity: (a.effect && a.effect.getKeyframes ? a.effect.getKeyframes() : []).some(k => "opacity" in k && k.opacity !== undefined && k.opacity !== null),
+            }));
+            const splitAnims = split.getAnimations().map(a => ({ prop: a.transitionProperty, state: a.playState }));
+            return {
+              before_y: beforeY, t0_y: t0Y, anims,
+              p2_before: { x: p2r.x, y: p2r.y }, p2_t0: { x: p2t0.x, y: p2t0.y },
+              p3_before: { x: p3r.x, y: p3r.y }, p3_t0: { x: p3t0.x, y: p3t0.y },
+              split_before_y: splitBeforeY, split_t0_y: splitT0Y, split_anims: splitAnims,
+            };
+            """
+        )
+        time.sleep(0.35)
+        unpin_6_to_5.update(
+            client.exec_script(
+                r"""
+                const split = document.getElementById("vertical-pinned-tabs-splitter");
+                const p2r = window.__vfProbeP2.getBoundingClientRect();
+                const p3r = window.__vfProbeP3.getBoundingClientRect();
+                return {
+                  end_y: window.__vfProbeU0.getBoundingClientRect().y,
+                  p2_end: { x: p2r.x, y: p2r.y },
+                  p3_end: { x: p3r.x, y: p3r.y },
+                  split_end_y: split.getBoundingClientRect().y,
+                  after_running: window.__vfProbeP1.getAnimations().filter(a => a.playState === "running").length,
+                };
+                """
+            )
+        )
+
+        unpin_5_to_4 = client.exec_script(
+            r"""
+            const ref = window.__vfProbeP1;
+            const p2 = window.__vfProbeP2;
+            const split = document.getElementById("vertical-pinned-tabs-splitter");
+            const beforeY = ref.getBoundingClientRect().y;
+            const splitBeforeY = split.getBoundingClientRect().y;
+            gBrowser.unpinTab(p2);
+            const t0Y = ref.getBoundingClientRect().y;
+            const splitT0Y = split.getBoundingClientRect().y;
+            const anims = p2.getAnimations().map(a => ({
+              name: a.animationName,
+              state: a.playState,
+              hasOpacity: (a.effect && a.effect.getKeyframes ? a.effect.getKeyframes() : []).some(k => "opacity" in k && k.opacity !== undefined && k.opacity !== null),
+            }));
+            const splitAnims = split.getAnimations().map(a => ({ prop: a.transitionProperty, state: a.playState }));
+            return { before_y: beforeY, t0_y: t0Y, anims, split_before_y: splitBeforeY, split_t0_y: splitT0Y, split_anims: splitAnims };
+            """
+        )
+        time.sleep(0.35)
+        unpin_5_to_4.update(
+            client.exec_script(
+                r"""
+                const split = document.getElementById("vertical-pinned-tabs-splitter");
+                return {
+                  end_y: window.__vfProbeP1.getBoundingClientRect().y,
+                  split_end_y: split.getBoundingClientRect().y,
+                };
+                """
+            )
+        )
+
+        # Pin middle regular tab P1 (index 1: below P2, above U0) -> 4->5
+        pin_4_to_5 = client.exec_script(
+            r"""
+            const above = window.__vfProbeP2;
+            const target = window.__vfProbeP1;
+            const below = window.__vfProbeU0;
+            const split = document.getElementById("vertical-pinned-tabs-splitter");
+            const aboveBeforeY = above.getBoundingClientRect().y;
+            const beforeY = below.getBoundingClientRect().y;
+            const splitBeforeY = split.getBoundingClientRect().y;
+            gBrowser.pinTab(target);
+            const aboveT0Y = above.getBoundingClientRect().y;
+            const t0Y = below.getBoundingClientRect().y;
+            const splitT0Y = split.getBoundingClientRect().y;
+            const anims = target.getAnimations().map(a => ({
+              name: a.animationName,
+              state: a.playState,
+              hasOpacity: (a.effect && a.effect.getKeyframes ? a.effect.getKeyframes() : []).some(k => "opacity" in k && k.opacity !== undefined && k.opacity !== null),
+            }));
+            const splitAnims = split.getAnimations().map(a => ({ prop: a.transitionProperty, state: a.playState }));
+            return {
+              above_before_y: aboveBeforeY, above_t0_y: aboveT0Y,
+              before_y: beforeY, t0_y: t0Y, anims,
+              split_before_y: splitBeforeY, split_t0_y: splitT0Y, split_anims: splitAnims,
+            };
+            """
+        )
+        time.sleep(0.35)
+        pin_4_to_5.update(
+            client.exec_script(
+                r"""
+                const split = document.getElementById("vertical-pinned-tabs-splitter");
+                return {
+                  above_end_y: window.__vfProbeP2.getBoundingClientRect().y,
+                  end_y: window.__vfProbeU0.getBoundingClientRect().y,
+                  split_end_y: split.getBoundingClientRect().y,
+                };
+                """
+            )
+        )
+
+        # Pin middle regular tab U0 (index 1: below P2, above U1) -> 5->6 (ODD->EVEN in Arc!)
+        pin_5_to_6 = client.exec_script(
+            r"""
+            const above = window.__vfProbeP2;
+            const target = window.__vfProbeU0;
+            const below = window.__vfProbeU1;
+            const split = document.getElementById("vertical-pinned-tabs-splitter");
+            const aboveBeforeY = above.getBoundingClientRect().y;
+            const beforeY = below.getBoundingClientRect().y;
+            const splitBeforeY = split.getBoundingClientRect().y;
+            gBrowser.pinTab(target);
+            const aboveT0Y = above.getBoundingClientRect().y;
+            const t0Y = below.getBoundingClientRect().y;
+            const splitT0Y = split.getBoundingClientRect().y;
+            const anims = target.getAnimations().map(a => ({
+              name: a.animationName,
+              state: a.playState,
+              hasOpacity: (a.effect && a.effect.getKeyframes ? a.effect.getKeyframes() : []).some(k => "opacity" in k && k.opacity !== undefined && k.opacity !== null),
+            }));
+            const splitAnims = split.getAnimations().map(a => ({ prop: a.transitionProperty, state: a.playState }));
+            return {
+              above_before_y: aboveBeforeY, above_t0_y: aboveT0Y,
+              before_y: beforeY, t0_y: t0Y, anims,
+              split_before_y: splitBeforeY, split_t0_y: splitT0Y, split_anims: splitAnims,
+            };
+            """
+        )
+        time.sleep(0.35)
+        pin_5_to_6.update(
+            client.exec_script(
+                r"""
+                const split = document.getElementById("vertical-pinned-tabs-splitter");
+                return {
+                  above_end_y: window.__vfProbeP2.getBoundingClientRect().y,
+                  end_y: window.__vfProbeU1.getBoundingClientRect().y,
+                  split_end_y: split.getBoundingClientRect().y,
+                };
+                """
+            )
+        )
+
+        # Non-regression probe: open middle tab & close middle tab (verify zero double-jump)
+        client.exec_script(
+            r"""
+            const unps = document.querySelectorAll("#tabbrowser-arrowscrollbox > .tabbrowser-tab");
+            const u0 = unps[0], u1 = unps[1];
+            gBrowser.selectedTab = u0;
+            window.__vfScenU1 = u1;
+            window.__vfScenBefore = u1.getBoundingClientRect().y;
+            window.__vfScenMinY = window.__vfScenBefore;
+            window.__vfScenIdxTrans = 0;
+            const nt = gBrowser.addTrustedTab("about:blank", { ownerTab: u0, relatedToCurrent: true });
+            window.__vfScenNT = nt;
+            const sample = () => {
+              const y = u1.getBoundingClientRect().y;
+              if (y < window.__vfScenMinY) window.__vfScenMinY = y;
+              if (u1.getAnimations().some(a => a.transitionProperty === "--vf-tab-idx" && a.playState === "running")) {
+                window.__vfScenIdxTrans++;
+              }
+            };
+            sample();
+            window.__vfScenTimer = setInterval(sample, 25);
+            return true;
+            """
+        )
+        time.sleep(0.38)
+        open_middle = client.exec_script(
+            r"""
+            clearInterval(window.__vfScenTimer);
+            return {
+              before_y: window.__vfScenBefore,
+              min_y: window.__vfScenMinY,
+              end_y: window.__vfScenU1.getBoundingClientRect().y,
+              idx_trans: window.__vfScenIdxTrans,
+            };
+            """
+        )
+        client.exec_script(
+            r"""
+            const u1 = window.__vfScenU1;
+            window.__vfScenBefore = u1.getBoundingClientRect().y;
+            window.__vfScenMaxY = window.__vfScenBefore;
+            window.__vfScenIdxTrans = 0;
+            gBrowser.removeTab(window.__vfScenNT, { animate: true });
+            const sample = () => {
+              const y = u1.getBoundingClientRect().y;
+              if (y > window.__vfScenMaxY) window.__vfScenMaxY = y;
+              if (u1.getAnimations().some(a => a.transitionProperty === "--vf-tab-idx" && a.playState === "running")) {
+                window.__vfScenIdxTrans++;
+              }
+            };
+            sample();
+            window.__vfScenTimer = setInterval(sample, 25);
+            return true;
+            """
+        )
+        time.sleep(0.42)
+        close_middle = client.exec_script(
+            r"""
+            clearInterval(window.__vfScenTimer);
+            const res = {
+              before_y: window.__vfScenBefore,
+              max_y: window.__vfScenMaxY,
+              end_y: window.__vfScenU1.getBoundingClientRect().y,
+              idx_trans: window.__vfScenIdxTrans,
+            };
+            delete window.__vfScenU1;
+            delete window.__vfScenNT;
+            delete window.__vfScenBefore;
+            delete window.__vfScenMinY;
+            delete window.__vfScenMaxY;
+            delete window.__vfScenIdxTrans;
+            delete window.__vfScenTimer;
+            return res;
+            """
+        )
+        scrollbox_clip_before = client.exec_script(
+            r"""
+            const read = id => {
+              const host = document.getElementById(id);
+              const sb = host.shadowRoot.querySelector("scrollbox");
+              const cs = getComputedStyle(sb);
+              return {
+                overflowing: host.hasAttribute("overflowing"),
+                ovX: cs.overflowX,
+                ovY: cs.overflowY,
+                clipMargin: parseFloat(cs.overflowClipMargin) || 0,
+              };
+            };
+            return { pin: read("pinned-tabs-container"), asb: read("tabbrowser-arrowscrollbox") };
+            """
+        )
+        client.exec_script(
+            r"""
+            window.__vfClipExtra = [];
+            for (let i = 0; i < 22; i++) {
+              window.__vfClipExtra.push(gBrowser.addTrustedTab("about:blank"));
+            }
+            return true;
+            """
+        )
+        time.sleep(0.42)
+        scrollbox_clip_over = client.exec_script(
+            r"""
+            const host = document.getElementById("tabbrowser-arrowscrollbox");
+            const sb = host.shadowRoot.querySelector("scrollbox");
+            const cs = getComputedStyle(sb);
+            const res = {
+              overflowing: host.hasAttribute("overflowing"),
+              ovX: cs.overflowX,
+              ovY: cs.overflowY,
+              clipMargin: parseFloat(cs.overflowClipMargin) || 0,
+            };
+            for (const t of window.__vfClipExtra) gBrowser.removeTab(t, { animate: false });
+            delete window.__vfClipExtra;
+            return res;
+            """
+        )
+        time.sleep(0.32)
+        scrollbox_clip_after = client.exec_script(
+            r"""
+            const host = document.getElementById("tabbrowser-arrowscrollbox");
+            const sb = host.shadowRoot.querySelector("scrollbox");
+            const cs = getComputedStyle(sb);
+            return {
+              overflowing: host.hasAttribute("overflowing"),
+              ovX: cs.overflowX,
+              ovY: cs.overflowY,
+              clipMargin: parseFloat(cs.overflowClipMargin) || 0,
+            };
+            """
+        )
+        other_scenarios_probe = {
+            "open_middle": open_middle,
+            "close_middle": close_middle,
+            "scrollbox_clip": {
+                "before": scrollbox_clip_before,
+                "over": scrollbox_clip_over,
+                "after": scrollbox_clip_after,
+            },
+        }
+
+        # Restore P2 as pinned (we ended at 6 pinned: P0, P3, P4, P5, P1, U0 — U0 stays pinned and P2 is unpinned;
+        # swap U0 out and P2 in so original 6 pinned tabs with selected Gmail are intact).
+        client.exec_script(
+            r"""
+            gBrowser.unpinTab(window.__vfProbeU0);
+            gBrowser.pinTab(window.__vfProbeP2);
+            return true;
+            """
+        )
+        time.sleep(0.35)
+
+        client.move_pointer(600, 300, duration_ms=20)
+        wait_for_expand_state(client, False)
+        client.move_pointer(25, 200, duration_ms=20)
+        time.sleep(0.10)
+        replay_counts = client.exec_script(
+            r"""
+            const countAnim = el => el.getAnimations().filter(
+              a => (a.animationName === "vf-tab-pin-in" || a.animationName === "vf-tab-unpin-in" ||
+                    a.transitionProperty === "--vf-tab-idx" || a.transitionProperty === "--vf-tile-col" ||
+                    a.transitionProperty === "--vf-tile-row" || a.transitionProperty === "--vf-stock-rows" ||
+                    a.transitionProperty === "--vf-arc-rows") && a.playState === "running"
+            ).length;
+            const split = document.getElementById("vertical-pinned-tabs-splitter");
+            const splitReplay = split.getAnimations().filter(
+              a => (a.transitionProperty === "--vf-stock-rows" || a.transitionProperty === "--vf-arc-rows") && a.playState === "running"
+            ).length;
+            const n = countAnim(window.__vfProbeP1) + countAnim(window.__vfProbeP2) + countAnim(window.__vfProbeP3) + countAnim(window.__vfProbeU0);
+            delete window.__vfProbeP1;
+            delete window.__vfProbeP2;
+            delete window.__vfProbeP3;
+            delete window.__vfProbeU0;
+            delete window.__vfProbeU1;
+            return { hover_replay_running: n, split_hover_replay: splitReplay };
+            """
+        )
+        wait_for_expand_state(client, True)
+        client.move_pointer(600, 300, duration_ms=20)
+        wait_for_expand_state(client, False)
+        pin_unpin_probe = {
+            "unpin_6_to_5": unpin_6_to_5,
+            "unpin_5_to_4": unpin_5_to_4,
+            "pin_4_to_5": pin_4_to_5,
+            "pin_5_to_6": pin_5_to_6,
+            "after_unpin_running": unpin_6_to_5["after_running"],
+            "hover_replay_running": replay_counts["hover_replay_running"],
+            "split_hover_replay": replay_counts["split_hover_replay"],
+        }
 
         # Single pinned tab test: keep only the selected pinned tab (Gmail), expand, and probe
         client.exec_script(
@@ -721,8 +1139,340 @@ def run_variant(variant_name: str, theme: str, features: list[str] | None) -> di
         wait_for_expand_state(client, True)
         expanded_single_pinned = client.exec_script(DOM_PROBE_SCRIPT)
         (out_dir / "07_expanded_single_pinned.png").write_bytes(client.screenshot_png())
+
+        # Arc 1 <-> 2 pinned tab smooth width resize probe (no row wrap)
+        arc_resize_probe: dict[str, Any] = {}
+        if features and "arc-pinned-tabs" in features:
+            pin2_start = client.exec_script(
+                r"""
+                const p1 = document.querySelector("#pinned-tabs-container .tabbrowser-tab");
+                const u1 = document.querySelector("#tabbrowser-arrowscrollbox .tabbrowser-tab");
+                window.__vfP1 = p1;
+                window.__vfP2 = u1;
+                gBrowser.pinTab(u1);
+                return {
+                  p1WidthTrans: p1.getAnimations().some(a => a.transitionProperty === "width" && a.playState === "running"),
+                  p2Anims: u1.getAnimations().map(a => a.animationName),
+                };
+                """
+            )
+            time.sleep(0.06)
+            mid_rects = client.exec_script(
+                r"""
+                return {
+                  p1: { top: window.__vfP1.offsetTop, y: window.__vfP1.getBoundingClientRect().y },
+                  p2: { top: window.__vfP2.offsetTop, y: window.__vfP2.getBoundingClientRect().y },
+                };
+                """
+            )
+            time.sleep(0.30)
+            settled_rects = client.exec_script(
+                r"""
+                return {
+                  p1: window.__vfP1.getBoundingClientRect().toJSON(),
+                  p2: window.__vfP2.getBoundingClientRect().toJSON(),
+                };
+                """
+            )
+            p2_replay_on_pin3 = client.exec_script(
+                r"""
+                const u3 = document.querySelector("#tabbrowser-arrowscrollbox .tabbrowser-tab");
+                window.__vfP3 = u3;
+                gBrowser.pinTab(u3);
+                return window.__vfP2.getAnimations().filter(a => a.playState === "running").length;
+                """
+            )
+            time.sleep(0.30)
+            p2_replay_on_unpin3 = client.exec_script(
+                r"""
+                gBrowser.unpinTab(window.__vfP3);
+                const n = window.__vfP2.getAnimations().filter(a => a.playState === "running").length;
+                delete window.__vfP3;
+                return n;
+                """
+            )
+            time.sleep(0.30)
+            unpin2_start = client.exec_script(
+                r"""
+                gBrowser.unpinTab(window.__vfP2);
+                const ok = window.__vfP1.getAnimations().some(a => a.transitionProperty === "width" && a.playState === "running");
+                delete window.__vfP1;
+                delete window.__vfP2;
+                return ok;
+                """
+            )
+            time.sleep(0.30)
+            arc_resize_probe = {
+                "pin2_width_trans": pin2_start["p1WidthTrans"],
+                "pin2_anims": pin2_start["p2Anims"],
+                "mid_y_delta": abs(mid_rects["p2"]["top"] - mid_rects["p1"]["top"]),
+                "settled_p1_w": settled_rects["p1"]["width"],
+                "settled_p2_w": settled_rects["p2"]["width"],
+                "p2_replay_on_pin3": p2_replay_on_pin3,
+                "p2_replay_on_unpin3": p2_replay_on_unpin3,
+                "unpin2_width_trans": unpin2_start,
+            }
+
+        # Overflow-boundary View Transition regression probe (ensures underflow mid-VT never aborts)
+        overflow_boundary_probe: dict[str, Any] = {}
+        if features:
+            client.set_window_rect(1280, 820)
+            client.exec_script(
+                r"""
+                Services.prefs.setIntPref("sidebar.animation.expand-on-hover.duration-ms", 400);
+                SidebarController._updateExpandOnHoverDuration();
+                window.__vfOvOrigStart = document.startViewTransition.bind(document);
+                window.__vfOvVTs = [];
+                window.__vfOvT0 = performance.now();
+                document.startViewTransition = function(arg) {
+                  const st = Math.round(performance.now() - window.__vfOvT0);
+                  const vt = window.__vfOvOrigStart(arg);
+                  const rec = { start: st, readyMs: null, finMs: null, anims: 0, wErr: null, hErr: null, grpHErr: null, sizeActive: false };
+                  window.__vfOvVTs.push(rec);
+                  vt.ready.then(() => {
+                    rec.readyMs = Math.round(performance.now() - window.__vfOvT0) - st;
+                    rec.anims = document.getAnimations({ subtree: true }).filter(
+                      a => a.effect?.pseudoElement?.includes("view-transition")
+                    ).length;
+                    setTimeout(() => {
+                      const sb = document.getElementById("tabbrowser-arrowscrollbox");
+                      const r = sb.getBoundingClientRect();
+                      const cs = getComputedStyle(document.documentElement, "::view-transition-new(vf-unpinned)");
+                      const csGrp = getComputedStyle(document.documentElement, "::view-transition-group(vf-unpinned)");
+                      const nw = parseFloat(cs.width);
+                      const nh = parseFloat(cs.height);
+                      const gh = parseFloat(csGrp.height);
+                      rec.sizeActive = Boolean(SidebarController._activeViewTransition);
+                      rec.wErr = Number.isFinite(nw) ? Math.abs(nw - r.width) : null;
+                      rec.hErr = Number.isFinite(nh) ? Math.abs(nh - r.height) : null;
+                      rec.grpHErr = (Number.isFinite(nh) && Number.isFinite(gh)) ? Math.abs(nh - gh) : null;
+                    }, 320);
+                  }, () => {});
+                  vt.finished.then(() => {
+                    rec.finMs = Math.round(performance.now() - window.__vfOvT0) - st;
+                  }, () => {});
+                  return vt;
+                };
+                return true;
+                """
+            )
+            client.move_pointer(25, 200, duration_ms=10)
+            wait_for_expand_state(client, True)
+            client.exec_script(
+                r"""
+                for (const t of [...gBrowser.tabs]) {
+                  if (t.pinned) gBrowser.unpinTab(t);
+                }
+                while (gBrowser.tabs.length > 1) {
+                  gBrowser.removeTab(gBrowser.tabs[gBrowser.tabs.length - 1]);
+                }
+                for (let i = 0; i < 3; i++) {
+                  gBrowser.pinTab(gBrowser.addTrustedTab("about:blank"));
+                }
+                return true;
+                """
+            )
+            for _ in range(25):
+                if client.exec_script(
+                    'return document.getElementById("tabbrowser-arrowscrollbox").hasAttribute("overflowing");'
+                ):
+                    break
+                client.exec_script('gBrowser.addTrustedTab("about:blank");')
+                time.sleep(0.15)
+            client.exec_script("gBrowser.selectedTab = gBrowser.tabs[gBrowser.tabs.length - 1];")
+            time.sleep(0.2)
+            exp_ov_before = bool(
+                client.exec_script(
+                    'return document.getElementById("tabbrowser-arrowscrollbox").hasAttribute("overflowing");'
+                )
+            )
+            client.exec_script("window.__vfOvVTs = []; window.__vfOvT0 = performance.now();")
+            client.move_pointer(600, 300, duration_ms=10)
+            time.sleep(0.75)
+            wait_for_expand_state(client, False)
+            col_data = client.exec_script(
+                r"""
+                return {
+                  ov: document.getElementById("tabbrowser-arrowscrollbox").hasAttribute("overflowing"),
+                  vts: window.__vfOvVTs,
+                };
+                """
+            )
+            client.exec_script("window.__vfOvVTs = []; window.__vfOvT0 = performance.now();")
+            client.move_pointer(25, 200, duration_ms=10)
+            time.sleep(0.9)
+            exp_data = client.exec_script(
+                r"""
+                return {
+                  ov: document.getElementById("tabbrowser-arrowscrollbox").hasAttribute("overflowing"),
+                  vts: window.__vfOvVTs,
+                };
+                """
+            )
+            col_vt = col_data["vts"][-1] if col_data["vts"] else {}
+            exp_vt = exp_data["vts"][-1] if exp_data["vts"] else {}
+            overflow_boundary_probe = {
+                "exp_ov_before": exp_ov_before,
+                "col_ov_after": bool(col_data["ov"]),
+                "col_fin_ms": col_vt.get("finMs"),
+                "col_anims": col_vt.get("anims", 0),
+                "col_new_w_err": col_vt.get("wErr"),
+                "col_new_h_err": col_vt.get("hErr"),
+                "col_grp_h_err": col_vt.get("grpHErr"),
+                "col_size_active": bool(col_vt.get("sizeActive")),
+                "exp_ov_after": bool(exp_data["ov"]),
+                "exp_fin_ms": exp_vt.get("finMs"),
+                "exp_anims": exp_vt.get("anims", 0),
+                "exp_new_w_err": exp_vt.get("wErr"),
+                "exp_new_h_err": exp_vt.get("hErr"),
+                "exp_grp_h_err": exp_vt.get("grpHErr"),
+                "exp_size_active": bool(exp_vt.get("sizeActive")),
+            }
+
+            if "arc-pinned-tabs" in features:
+                client.set_window_rect(1280, 795)
+                client.exec_script(
+                    r"""
+                    for (const t of [...gBrowser.tabs]) {
+                      if (t.pinned) gBrowser.unpinTab(t);
+                    }
+                    while (gBrowser.tabs.length > 1) {
+                      gBrowser.removeTab(gBrowser.tabs[gBrowser.tabs.length - 1]);
+                    }
+                    for (let i = 1; i < 16; i++) {
+                      gBrowser.addTrustedTab("about:blank");
+                    }
+                    for (let i = 0; i < 6; i++) {
+                      gBrowser.pinTab(gBrowser.tabs[i]);
+                    }
+                    gBrowser.selectedTab = gBrowser.tabs[gBrowser.tabs.length - 1];
+                    return true;
+                    """
+                )
+                time.sleep(0.25)
+                client.move_pointer(600, 300, duration_ms=10)
+                time.sleep(0.75)
+                wait_for_expand_state(client, False)
+                arc_col_ov = bool(
+                    client.exec_script(
+                        'return document.getElementById("tabbrowser-arrowscrollbox").hasAttribute("overflowing");'
+                    )
+                )
+                client.exec_script("window.__vfOvVTs = []; window.__vfOvT0 = performance.now();")
+                client.move_pointer(25, 200, duration_ms=10)
+                time.sleep(0.9)
+                arc_exp_data = client.exec_script(
+                    r"""
+                    return {
+                      ov: document.getElementById("tabbrowser-arrowscrollbox").hasAttribute("overflowing"),
+                      vts: window.__vfOvVTs,
+                    };
+                    """
+                )
+                arc_exp_vt = arc_exp_data["vts"][-1] if arc_exp_data["vts"] else {}
+                overflow_boundary_probe.update({
+                    "arc_col_ov": arc_col_ov,
+                    "arc_exp_ov": bool(arc_exp_data["ov"]),
+                    "arc_exp_fin_ms": arc_exp_vt.get("finMs"),
+                    "arc_exp_anims": arc_exp_vt.get("anims", 0),
+                    "arc_exp_new_w_err": arc_exp_vt.get("wErr"),
+                    "arc_exp_new_h_err": arc_exp_vt.get("hErr"),
+                    "arc_exp_grp_h_err": arc_exp_vt.get("grpHErr"),
+                    "arc_exp_size_active": bool(arc_exp_vt.get("sizeActive")),
+                })
+
+            client.exec_script(
+                r"""
+                if (window.__vfOvOrigStart) {
+                  document.startViewTransition = window.__vfOvOrigStart;
+                  delete window.__vfOvOrigStart;
+                }
+                delete window.__vfOvVTs;
+                delete window.__vfOvT0;
+                Services.prefs.setIntPref("sidebar.animation.expand-on-hover.duration-ms", 200);
+                SidebarController._updateExpandOnHoverDuration();
+                return true;
+                """
+            )
+            client.set_window_rect(1280, 820)
+
         client.move_pointer(600, 300, duration_ms=20)
         wait_for_expand_state(client, False)
+
+        # Bottom sidebar tool icons expand/collapse motion probe
+        tools_motion_probe: dict[str, Any] = {}
+        if features:
+            read_tools_js = r"""
+                const sm = document.querySelector("sidebar-main");
+                const grp = sm.shadowRoot.querySelector("button-group.tools-and-extensions.actions-list:not(.overflow-button)");
+                const parseTr = (tr) => {
+                  if (!tr || tr === "none") return [0, 0];
+                  const parts = tr.split(/\s+/).map(p => parseFloat(p) || 0);
+                  return [parts[0] || 0, parts[1] || 0];
+                };
+                const bm = grp.querySelector('moz-button[view="viewBookmarksSidebar"]');
+                const cpm = grp.querySelector('moz-button[view="viewCPMSidebar"]');
+                const cust = grp.querySelector('moz-button[view="viewCustomizeSidebar"]');
+                const cpmTr = cpm ? parseTr(getComputedStyle(cpm).translate) : [0, 0];
+                const bmTr = bm ? parseTr(getComputedStyle(bm).translate) : [0, 0];
+                const custTr = cust ? parseTr(getComputedStyle(cust).translate) : [0, 0];
+                return {
+                  ori: grp.getAttribute("orientation"),
+                  running: grp.getAnimations().some(a => a.transitionProperty === "--vf-tools-exp" && a.playState === "running"),
+                  bmTr,
+                  cpmTr,
+                  custTr,
+                  custOpacity: cust ? parseFloat(getComputedStyle(cust).opacity) : null,
+                };
+            """
+            client.exec_script(
+                r"""
+                Services.prefs.setIntPref("sidebar.animation.expand-on-hover.duration-ms", 400);
+                SidebarController._updateExpandOnHoverDuration();
+                return true;
+                """
+            )
+            client.move_pointer(25, 200, duration_ms=10)
+            time.sleep(0.10)
+            hover_mid = client.exec_script(read_tools_js)
+            time.sleep(0.50)
+            hover_end = client.exec_script(read_tools_js)
+
+            # Switch to always-show to verify vertical <-> horizontal 2D glide in both directions
+            client.exec_script('Services.prefs.setStringPref("sidebar.visibility", "always-show");')
+            time.sleep(0.25)
+            client.exec_script("SidebarController.handleToolbarButtonClick();")
+            time.sleep(0.05)
+            always_col_mid = client.exec_script(read_tools_js)
+            time.sleep(0.30)
+            always_col_end = client.exec_script(read_tools_js)
+
+            client.exec_script("SidebarController.handleToolbarButtonClick();")
+            time.sleep(0.05)
+            always_exp_mid = client.exec_script(read_tools_js)
+            time.sleep(0.30)
+            always_exp_end = client.exec_script(read_tools_js)
+
+            # Restore expand-on-hover and default duration
+            client.exec_script(
+                r"""
+                Services.prefs.setStringPref("sidebar.visibility", "expand-on-hover");
+                Services.prefs.setIntPref("sidebar.animation.expand-on-hover.duration-ms", 200);
+                SidebarController._updateExpandOnHoverDuration();
+                return true;
+                """
+            )
+            time.sleep(0.25)
+            client.move_pointer(600, 300, duration_ms=10)
+            wait_for_expand_state(client, False)
+            tools_motion_probe = {
+                "hover_mid": hover_mid,
+                "hover_end": hover_end,
+                "always_col_mid": always_col_mid,
+                "always_col_end": always_col_end,
+                "always_exp_mid": always_exp_mid,
+                "always_exp_end": always_exp_end,
+            }
 
         # Capture about:newtab in content context to verify userContent.css harness path
         client.exec_script(
@@ -757,12 +1507,19 @@ def run_variant(variant_name: str, theme: str, features: list[str] | None) -> di
             "mid_transition_method": mid_method,
             "vt_pseudos": vt_pseudos,
             "vt_details": vt_details,
+            "button_expand_vt": button_expand_vt,
             "newtab_title": newtab_title,
             "out_dir": str(out_dir),
             "collapsed": collapsed,
             "expanded": expanded,
             "expanded_hover": expanded_hover,
             "collapsed_after": collapsed_after,
+            "pin_unpin_probe": pin_unpin_probe,
+            "other_scenarios_probe": other_scenarios_probe,
+            "arc_resize_probe": arc_resize_probe,
+            "arc_pref_toggle_probe": arc_pref_toggle_probe,
+            "overflow_boundary_probe": overflow_boundary_probe,
+            "tools_motion_probe": tools_motion_probe,
             "expanded_single_pinned": expanded_single_pinned,
         }
         (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
@@ -957,7 +1714,7 @@ def check_invariants(custom: dict[str, Any], baseline: dict[str, Any] | None = N
     radius_pairs = [
         d for d in vt_details
         if d["pseudo"].startswith("::view-transition-image-pair(")
-        and any(k.get("borderTopLeftRadius") for k in d.get("kf", []))
+        and any(k.get("borderTopLeftRadius") == "26px" for k in d.get("kf", []))
     ]
     has_radius_morph = len(radius_pairs) >= 6
     has_splitter_dissolve = (
@@ -983,6 +1740,17 @@ def check_invariants(custom: dict[str, Any], baseline: dict[str, Any] | None = N
         "native_slide_transition_morph",
         has_group and has_morph_parts and has_radius_morph and has_splitter_dissolve and has_unpinned_dissolve and sidebar_no_fade and icons_no_fade,
         f"groups={len(groups)} radius_pairs={len(radius_pairs)} splitter_dissolve={has_splitter_dissolve} unpinned_dissolve={has_unpinned_dissolve} sidebar_no_fade={sidebar_no_fade} card_fades_only={len(ua_fades)}/12",
+    )
+
+    btn_pairs = [
+        d for d in custom.get("button_expand_vt", [])
+        if d.get("name") == "vf-pin-radius-expand"
+        and any(k.get("borderTopLeftRadius") == "26px" for k in d.get("kf", []))
+    ]
+    add(
+        "button_expand_radius_morph",
+        len(btn_pairs) >= 6,
+        f"pairs_26px={len(btn_pairs)}",
     )
 
     # 13. Unpinned icons maintain identical relative (x, y) inside #tabbrowser-arrowscrollbox
@@ -1027,7 +1795,347 @@ def check_invariants(custom: dict[str, Any], baseline: dict[str, Any] | None = N
     else:
         add("single_pinned_full_row", False, f"expected 1 pinned tab, got {len(sp_tabs)}")
 
+    checks.append(_check_pin_unpin(custom, is_arc=True))
+    checks.append(_check_splitter_pin_motion(custom, is_arc=True))
+    checks.append(_check_other_scenarios(custom))
+
+    rp = custom.get("arc_resize_probe", {})
+    if rp:
+        rp_ok = (
+            rp.get("pin2_width_trans")
+            and rp.get("unpin2_width_trans")
+            and rp.get("mid_y_delta", 99) <= 2.0
+            and abs(rp.get("settled_p1_w", 0) - 104.25) <= 2.0
+            and abs(rp.get("settled_p2_w", 0) - 104.25) <= 2.0
+            and rp.get("p2_replay_on_pin3") == 0
+            and rp.get("p2_replay_on_unpin3") == 0
+        )
+        checks.append({
+            "name": "arc_single_to_two_transition",
+            "ok": bool(rp_ok),
+            "detail": (
+                f"pin2_w_trans={rp.get('pin2_width_trans')} unpin2_w_trans={rp.get('unpin2_width_trans')} "
+                f"mid_y_delta={rp.get('mid_y_delta', -1):.2f}px settled=({rp.get('settled_p1_w', 0):.1f}, {rp.get('settled_p2_w', 0):.1f}) "
+                f"p2_replay=({rp.get('p2_replay_on_pin3')},{rp.get('p2_replay_on_unpin3')})"
+            ),
+        })
+    else:
+        checks.append({"name": "arc_single_to_two_transition", "ok": False, "detail": "missing arc_resize_probe"})
+
+    checks.append(_check_overflow_boundary_vt(custom, is_arc=True))
+    checks.append(_check_tools_motion(custom))
+    checks.append(_check_arc_live_pref_toggle(custom))
     return checks
+
+
+def _check_tools_motion(custom: dict[str, Any]) -> dict[str, Any]:
+    tp = custom.get("tools_motion_probe", {})
+    if not tp:
+        return {"name": "sidebar_tools_motion", "ok": False, "detail": "missing tools_motion_probe"}
+
+    hm = tp["hover_mid"]
+    he = tp["hover_end"]
+    cm = tp["always_col_mid"]
+    ce = tp["always_col_end"]
+    em = tp["always_exp_mid"]
+    ee = tp["always_exp_end"]
+
+    def settled(st: dict[str, Any]) -> bool:
+        return (
+            abs(st["bmTr"][0]) <= 0.5 and abs(st["bmTr"][1]) <= 0.5
+            and abs(st["cpmTr"][0]) <= 0.5 and abs(st["cpmTr"][1]) <= 0.5
+            and abs(st["custTr"][0]) <= 0.5 and abs(st["custTr"][1]) <= 0.5
+        )
+
+    hover_ok = (
+        hm["ori"] == "horizontal"
+        and hm["running"]
+        and hm["cpmTr"][0] < -1.0
+        and hm["custTr"][1] > 1.0
+        and settled(he)
+        and (he["custOpacity"] is None or abs(he["custOpacity"] - 1.0) <= 0.02)
+    )
+    col_ok = (
+        cm["ori"] == "vertical"
+        and cm["running"]
+        and cm["bmTr"][1] > 1.0
+        and cm["cpmTr"][0] > 1.0
+        and settled(ce)
+    )
+    exp_ok = (
+        em["ori"] == "horizontal"
+        and em["running"]
+        and em["bmTr"][1] < -1.0
+        and em["cpmTr"][0] < -1.0
+        and settled(ee)
+    )
+    detail = (
+        f"hover=({hm['running']},cpmX={hm['cpmTr'][0]:.1f},custY={hm['custTr'][1]:.1f},op={he['custOpacity']}) "
+        f"col=({cm['running']},bmY={cm['bmTr'][1]:.1f},cpmX={cm['cpmTr'][0]:.1f}) "
+        f"exp=({em['running']},bmY={em['bmTr'][1]:.1f},cpmX={em['cpmTr'][0]:.1f})"
+    )
+    return {"name": "sidebar_tools_motion", "ok": bool(hover_ok and col_ok and exp_ok), "detail": detail}
+
+
+def _check_arc_live_pref_toggle(custom: dict[str, Any]) -> dict[str, Any]:
+    tp = custom.get("arc_pref_toggle_probe", {})
+    dis = tp.get("disabled", {})
+    en = tp.get("enabled", {})
+    ok = (
+        dis.get("pinVT") == "vf-pinned"
+        and dis.get("bgRad") == "24px"
+        and dis.get("lblDisp") not in (None, "none")
+        and en.get("pinVT") == "none"
+        and en.get("bgRad") == "12px"
+        and en.get("lblDisp") == "none"
+    )
+    detail = f"disabled={dis} enabled={en}"
+    return {"name": "arc_live_pref_toggle", "ok": bool(ok), "detail": detail}
+
+
+def _check_overflow_boundary_vt(custom: dict[str, Any], is_arc: bool) -> dict[str, Any]:
+    ovp = custom.get("overflow_boundary_probe", {})
+    if not ovp:
+        return {"name": "overflow_boundary_vt", "ok": False, "detail": "missing overflow_boundary_probe"}
+
+    def size_ok(prefix: str) -> bool:
+        we = ovp.get(f"{prefix}_new_w_err")
+        he = ovp.get(f"{prefix}_new_h_err")
+        ge = ovp.get(f"{prefix}_grp_h_err")
+        return (
+            ovp.get(f"{prefix}_size_active") is True
+            and isinstance(we, (int, float)) and we <= 1.0
+            and isinstance(he, (int, float)) and he <= 5.0
+            and isinstance(ge, (int, float)) and ge <= 0.5
+        )
+
+    def fmt_err(prefix: str) -> str:
+        we = ovp.get(f"{prefix}_new_w_err")
+        he = ovp.get(f"{prefix}_new_h_err")
+        ge = ovp.get(f"{prefix}_grp_h_err")
+        w_s = f"{we:.2f}" if isinstance(we, (int, float)) else str(we)
+        h_s = f"{he:.2f}" if isinstance(he, (int, float)) else str(he)
+        g_s = f"{ge:.2f}" if isinstance(ge, (int, float)) else str(ge)
+        return f"err=({w_s},{h_s},{g_s})"
+
+    col_fin = ovp.get("col_fin_ms")
+    exp_fin = ovp.get("exp_fin_ms")
+    base_ok = (
+        ovp.get("exp_ov_before") is True
+        and ovp.get("col_ov_after") is False
+        and isinstance(col_fin, (int, float)) and col_fin >= 350
+        and ovp.get("col_anims", 0) > 0
+        and isinstance(exp_fin, (int, float)) and exp_fin >= 350
+        and ovp.get("exp_anims", 0) > 0
+        and size_ok("col")
+        and size_ok("exp")
+    )
+    detail = (
+        f"exp_ov={ovp.get('exp_ov_before')}->col_ov={ovp.get('col_ov_after')} "
+        f"col=({col_fin}ms,anims={ovp.get('col_anims')},{fmt_err('col')}) "
+        f"exp=({exp_fin}ms,anims={ovp.get('exp_anims')},{fmt_err('exp')})"
+    )
+    if is_arc:
+        arc_exp_fin = ovp.get("arc_exp_fin_ms")
+        arc_ok = (
+            ovp.get("arc_col_ov") is True
+            and ovp.get("arc_exp_ov") is False
+            and isinstance(arc_exp_fin, (int, float)) and arc_exp_fin >= 350
+            and ovp.get("arc_exp_anims", 0) > 0
+            and size_ok("arc_exp")
+        )
+        detail += (
+            f" arc_col_ov={ovp.get('arc_col_ov')}->arc_exp_ov={ovp.get('arc_exp_ov')} "
+            f"arc_exp=({arc_exp_fin}ms,anims={ovp.get('arc_exp_anims')},{fmt_err('arc_exp')})"
+        )
+        return {"name": "overflow_boundary_vt", "ok": bool(base_ok and arc_ok), "detail": detail}
+    return {"name": "overflow_boundary_vt", "ok": bool(base_ok), "detail": detail}
+
+
+def _check_pin_unpin(custom: dict[str, Any], is_arc: bool) -> dict[str, Any]:
+    probe = custom.get("pin_unpin_probe", {})
+    transitions = ("unpin_6_to_5", "unpin_5_to_4", "pin_4_to_5", "pin_5_to_6")
+    if not all(k in probe for k in transitions):
+        return {"name": "pin_unpin_animations", "ok": False, "detail": "missing pin_unpin_probe transitions"}
+
+    def has_anim(key: str, anim_name: str) -> bool:
+        return any(a.get("name") == anim_name and a.get("state") == "running" for a in probe[key].get("anims", []))
+
+    unpin_anims_ok = has_anim("unpin_6_to_5", "vf-tab-unpin-in") and has_anim("unpin_5_to_4", "vf-tab-unpin-in")
+    pin_anims_ok = has_anim("pin_4_to_5", "vf-tab-pin-in") and has_anim("pin_5_to_6", "vf-tab-pin-in")
+    has_fade = all(
+        a.get("hasOpacity")
+        for key in transitions
+        for a in probe[key].get("anims", [])
+        if a.get("name") in ("vf-tab-pin-in", "vf-tab-unpin-in") and a.get("state") == "running"
+    )
+    released_ok = probe.get("after_unpin_running") == 0
+    no_replay_ok = probe.get("hover_replay_running") == 0
+
+    def deltas(key: str) -> tuple[float, float]:
+        t = probe[key]
+        return t["t0_y"] - t["before_y"], t["end_y"] - t["before_y"]
+
+    def above_deltas(key: str) -> tuple[float, float]:
+        t = probe[key]
+        return t["above_t0_y"] - t["above_before_y"], t["above_end_y"] - t["above_before_y"]
+
+    u65 = probe["unpin_6_to_5"]
+    u65_t0, u65_end = deltas("unpin_6_to_5")
+    u54_t0, u54_end = deltas("unpin_5_to_4")
+    p45_ab_t0, p45_ab_end = above_deltas("pin_4_to_5")
+    p45_t0, p45_end = deltas("pin_4_to_5")
+    p56_ab_t0, p56_ab_end = above_deltas("pin_5_to_6")
+    p56_t0, p56_end = deltas("pin_5_to_6")
+
+    p2_t0_dx = u65["p2_t0"]["x"] - u65["p2_before"]["x"]
+    p2_t0_dy = u65["p2_t0"]["y"] - u65["p2_before"]["y"]
+    p2_end_dx = u65["p2_end"]["x"] - u65["p2_before"]["x"]
+    p2_end_dy = u65["p2_end"]["y"] - u65["p2_before"]["y"]
+    p3_t0_dx = u65["p3_t0"]["x"] - u65["p3_before"]["x"]
+    p3_t0_dy = u65["p3_t0"]["y"] - u65["p3_before"]["y"]
+    p3_end_dx = u65["p3_end"]["x"] - u65["p3_before"]["x"]
+    p3_end_dy = u65["p3_end"]["y"] - u65["p3_before"]["y"]
+
+    if is_arc:
+        pinned_ok = (
+            abs(p2_t0_dx) <= 2.0 and abs(p2_t0_dy) <= 2.0
+            and abs(p2_end_dx - 112.2) <= 3.0 and abs(p2_end_dy - (-60.0)) <= 2.5
+            and abs(p3_t0_dx) <= 2.0 and abs(p3_t0_dy) <= 2.0
+            and abs(p3_end_dx - (-112.2)) <= 3.0 and abs(p3_end_dy) <= 2.0
+        )
+        reg_ok = (
+            abs(u65_t0) <= 2.0 and abs(u65_end - 41.0) <= 2.0
+            and abs(u54_t0) <= 2.0 and abs(u54_end - (-19.0)) <= 2.0
+            and abs(p45_ab_t0) <= 2.0 and abs(p45_ab_end - 60.0) <= 2.0
+            and abs(p45_t0) <= 2.0 and abs(p45_end - 19.0) <= 2.0
+            and abs(p56_ab_t0) <= 2.0 and abs(p56_ab_end) <= 2.0
+            and abs(p56_t0) <= 2.0 and abs(p56_end - (-41.0)) <= 2.0
+        )
+    else:
+        pinned_ok = (
+            abs(p2_t0_dy) <= 2.0 and abs(p2_end_dy - (-41.0)) <= 2.0
+            and abs(p3_t0_dy) <= 2.0 and abs(p3_end_dy - (-41.0)) <= 2.0
+        )
+        reg_ok = (
+            abs(u65_t0) <= 2.0 and abs(u65_end) <= 2.0
+            and abs(u54_t0) <= 2.0 and abs(u54_end) <= 2.0
+            and abs(p45_ab_t0) <= 2.0 and abs(p45_ab_end - 41.0) <= 2.0
+            and abs(p45_t0) <= 2.0 and abs(p45_end) <= 2.0
+            and abs(p56_ab_t0) <= 2.0 and abs(p56_ab_end - 41.0) <= 2.0
+            and abs(p56_t0) <= 2.0 and abs(p56_end) <= 2.0
+        )
+
+    traj_detail = (
+        f"p2=({p2_t0_dx:+.1f},{p2_t0_dy:+.1f})->({p2_end_dx:+.1f},{p2_end_dy:+.1f}) "
+        f"u65=({u65_t0:+.1f}->{u65_end:+.1f}) "
+        f"u54=({u54_t0:+.1f}->{u54_end:+.1f}) "
+        f"p45=ab({p45_ab_t0:+.1f}->{p45_ab_end:+.1f})/bl({p45_t0:+.1f}->{p45_end:+.1f}) "
+        f"p56=ab({p56_ab_t0:+.1f}->{p56_ab_end:+.1f})/bl({p56_t0:+.1f}->{p56_end:+.1f})"
+    )
+
+    return {
+        "name": "pin_unpin_animations",
+        "ok": unpin_anims_ok and pin_anims_ok and has_fade and released_ok and no_replay_ok and pinned_ok and reg_ok,
+        "detail": f"unpin={unpin_anims_ok} pin={pin_anims_ok} has_fade={has_fade} released={released_ok} no_hover_replay={no_replay_ok} {traj_detail}",
+    }
+
+
+def _check_other_scenarios(custom: dict[str, Any]) -> dict[str, Any]:
+    probe = custom.get("other_scenarios_probe", {})
+    om = probe.get("open_middle")
+    cm = probe.get("close_middle")
+    if not om or not cm:
+        return {"name": "open_close_no_double_jump", "ok": False, "detail": "missing other_scenarios_probe"}
+    om_ok = (
+        om["min_y"] >= om["before_y"] - 1.5
+        and om["idx_trans"] == 0
+        and abs((om["end_y"] - om["before_y"]) - 41.0) <= 2.0
+    )
+    cm_ok = (
+        cm["max_y"] <= cm["before_y"] + 1.5
+        and cm["idx_trans"] == 0
+        and abs((cm["end_y"] - cm["before_y"]) - (-41.0)) <= 2.0
+    )
+    sc = probe.get("scrollbox_clip")
+    sc_ok = False
+    sc_detail = "missing"
+    if sc:
+        pin_b = sc["before"]["pin"]
+        asb_b = sc["before"]["asb"]
+        over = sc["over"]
+        after = sc["after"]
+        sc_ok = (
+            pin_b["ovX"] == "clip" and pin_b["ovY"] == "clip" and pin_b["clipMargin"] >= 64.0
+            and asb_b["ovX"] == "clip" and asb_b["ovY"] == "clip" and asb_b["clipMargin"] >= 64.0
+            and over["overflowing"] and over["ovY"] == "auto" and over["clipMargin"] == 0.0
+            and not after["overflowing"] and after["ovY"] == "clip"
+        )
+        sc_detail = (
+            f"clip=({pin_b['ovY']}/{pin_b['clipMargin']:.0f}px,{asb_b['ovY']}/{asb_b['clipMargin']:.0f}px) "
+            f"over=({over['overflowing']}/{over['ovY']}/{over['clipMargin']:.0f}px) "
+            f"after=({after['overflowing']}/{after['ovY']})"
+        )
+    return {
+        "name": "open_close_no_double_jump",
+        "ok": om_ok and cm_ok and sc_ok,
+        "detail": (
+            f"open=(min_d={om['min_y']-om['before_y']:+.1f}px end_d={om['end_y']-om['before_y']:+.1f}px idx_tr={om['idx_trans']}) "
+            f"close=(max_d={cm['max_y']-cm['before_y']:+.1f}px end_d={cm['end_y']-cm['before_y']:+.1f}px idx_tr={cm['idx_trans']}) "
+            f"{sc_detail}"
+        ),
+    }
+
+
+def _check_splitter_pin_motion(custom: dict[str, Any], is_arc: bool) -> dict[str, Any]:
+    probe = custom.get("pin_unpin_probe", {})
+    transitions = ("unpin_6_to_5", "unpin_5_to_4", "pin_4_to_5", "pin_5_to_6")
+    if not all(k in probe and "split_before_y" in probe[k] for k in transitions):
+        return {"name": "splitter_pin_motion", "ok": False, "detail": "missing splitter probe data"}
+
+    def has_prop(key: str, prop: str) -> bool:
+        return any(a.get("prop") == prop and a.get("state") == "running" for a in probe[key].get("split_anims", []))
+
+    def deltas(key: str) -> tuple[float, float]:
+        t = probe[key]
+        return t["split_t0_y"] - t["split_before_y"], t["split_end_y"] - t["split_before_y"]
+
+    u65_t0, u65_end = deltas("unpin_6_to_5")
+    u54_t0, u54_end = deltas("unpin_5_to_4")
+    p45_t0, p45_end = deltas("pin_4_to_5")
+    p56_t0, p56_end = deltas("pin_5_to_6")
+    replay_ok = probe.get("split_hover_replay") == 0
+
+    if is_arc:
+        anim_ok = (
+            has_prop("unpin_5_to_4", "--vf-arc-rows")
+            and has_prop("pin_4_to_5", "--vf-arc-rows")
+            and not has_prop("unpin_6_to_5", "--vf-arc-rows")
+            and not has_prop("pin_5_to_6", "--vf-arc-rows")
+        )
+        traj_ok = (
+            abs(u54_t0) <= 1.5 and abs(u54_end - (-60.0)) <= 2.0
+            and abs(p45_t0) <= 1.5 and abs(p45_end - 60.0) <= 2.0
+            and abs(u65_t0) <= 1.0 and abs(u65_end) <= 1.0
+            and abs(p56_t0) <= 1.0 and abs(p56_end) <= 1.0
+        )
+    else:
+        anim_ok = all(has_prop(k, "--vf-stock-rows") for k in transitions)
+        traj_ok = (
+            abs(u65_t0) <= 1.5 and abs(u65_end - (-41.0)) <= 2.0
+            and abs(u54_t0) <= 1.5 and abs(u54_end - (-41.0)) <= 2.0
+            and abs(p45_t0) <= 1.5 and abs(p45_end - 41.0) <= 2.0
+            and abs(p56_t0) <= 1.5 and abs(p56_end - 41.0) <= 2.0
+        )
+
+    detail = (
+        f"anim={anim_ok} no_hover_replay={replay_ok} "
+        f"u65=({u65_t0:+.1f}->{u65_end:+.1f}px) "
+        f"u54=({u54_t0:+.1f}->{u54_end:+.1f}px) "
+        f"p45=({p45_t0:+.1f}->{p45_end:+.1f}px) "
+        f"p56=({p56_t0:+.1f}->{p56_end:+.1f}px)"
+    )
+    return {"name": "splitter_pin_motion", "ok": anim_ok and replay_ok and traj_ok, "detail": detail}
 
 
 def generate_html_report(runs: list[dict[str, Any]], all_checks: dict[str, list[dict[str, Any]]]) -> Path:
@@ -1223,6 +2331,11 @@ def check_motion_only_invariants(custom: dict[str, Any], baseline: dict[str, Any
         not col_after["expanded"] and restore_sw <= 1.5,
         f"expanded={col_after['expanded']} sw_delta={restore_sw:.2f}px",
     )
+    checks.append(_check_pin_unpin(custom, is_arc=False))
+    checks.append(_check_splitter_pin_motion(custom, is_arc=False))
+    checks.append(_check_other_scenarios(custom))
+    checks.append(_check_overflow_boundary_vt(custom, is_arc=False))
+    checks.append(_check_tools_motion(custom))
     return checks
 
 
@@ -1240,6 +2353,8 @@ def run_interactive(theme: str, features: list[str]) -> int:
         client.close()
         client = None
         print(f"Interactive VerticalFox ({theme}, features={','.join(features)}) preview launched with isolated profile.")
+        if "arc-pinned-tabs" in features:
+            print("Toggle verticalfox.arc-style-pinned-tabs in about:config (true = Arc, false = stock) to switch live.")
         print("Hover the left sidebar to test transitions. Close the window or press Ctrl+C to exit.")
         proc.wait()
         return 0
