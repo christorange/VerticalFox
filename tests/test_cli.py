@@ -229,6 +229,46 @@ Path=Profiles/abc.default
         self.assertFalse(st5["installed"])
         self.assertFalse((self.profile / "chrome").exists())
 
+    def test_opt_in_extras_and_prefs_js_seeding(self) -> None:
+        # Pre-seed zen-mode as false to ensure seeding never overwrites an existing user choice.
+        prefs_js = self.profile / "prefs.js"
+        prefs_js.write_text('user_pref("verticalfox.zen-mode", false);\n', encoding="utf-8")
+
+        # Default install excludes opt-in features.
+        res_default = install_to_profile(self.profile, features=None, source_dir=ROOT)
+        self.assertEqual(res_default["config"]["features"], ["sidebar-motion"])
+        idx_default = (self.profile / "chrome" / "verticalfox" / "index.css").read_text(encoding="utf-8")
+        self.assertNotIn("floating-urlbar.css", idx_default)
+        self.assertNotIn("zen-mode.css", idx_default)
+
+        # Configure enables arc-pinned-tabs, floating-urlbar, and zen-mode in manifest order.
+        res_all = configure_profile(
+            self.profile,
+            ["zen-mode", "floating-urlbar", "arc-pinned-tabs"],
+        )
+        self.assertEqual(
+            res_all["config"]["features"],
+            ["sidebar-motion", "arc-pinned-tabs", "floating-urlbar", "zen-mode"],
+        )
+        idx_all = (self.profile / "chrome" / "verticalfox" / "index.css").read_text(encoding="utf-8")
+        self.assertIn("features/floating-urlbar.css", idx_all)
+        self.assertIn("features/zen-mode.css", idx_all)
+        self.assertLess(idx_all.index("arc-pinned-tabs.css"), idx_all.index("floating-urlbar.css"))
+        self.assertLess(idx_all.index("floating-urlbar.css"), idx_all.index("zen-mode.css"))
+
+        # Missing prefs are seeded as true; existing zen-mode=false is preserved.
+        prefs_text = prefs_js.read_text(encoding="utf-8")
+        self.assertIn('user_pref("verticalfox.arc-style-pinned-tabs", true);', prefs_text)
+        self.assertIn('user_pref("verticalfox.floating-urlbar", true);', prefs_text)
+        self.assertIn('user_pref("verticalfox.zen-mode", false);', prefs_text)
+        self.assertNotIn('user_pref("verticalfox.zen-mode", true);', prefs_text)
+
+        # Toggleable feature prefs must NOT be written to user.js.
+        ujs = (self.profile / "user.js").read_text(encoding="utf-8")
+        self.assertNotIn("verticalfox.arc-style-pinned-tabs", ujs)
+        self.assertNotIn("verticalfox.floating-urlbar", ujs)
+        self.assertNotIn("verticalfox.zen-mode", ujs)
+
 
 if __name__ == "__main__":
     unittest.main()

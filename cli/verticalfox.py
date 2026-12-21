@@ -304,6 +304,36 @@ def _backup_managed_dir(managed_dir: Path) -> None:
         shutil.copytree(stage, backup_dir)
 
 
+def _seed_feature_prefs(profile_dir: Path, manifest: dict[str, Any], ordered_ids: list[str]) -> None:
+    """Seed missing toggleable feature prefs into prefs.js without overwriting user choices."""
+    selected = set(ordered_ids)
+    prefs_to_seed = [
+        feat["pref"]
+        for feat in manifest.get("features", [])
+        if feat.get("id") in selected and feat.get("pref")
+    ]
+    if not prefs_to_seed:
+        return
+
+    prefs_path = profile_dir / "prefs.js"
+    existing = prefs_path.read_text(encoding="utf-8") if prefs_path.is_file() else ""
+    new_lines: list[str] = []
+    for pref_name in prefs_to_seed:
+        pattern = re.compile(rf'^\s*user_pref\("{re.escape(pref_name)}"\s*,', re.MULTILINE)
+        if not pattern.search(existing):
+            new_lines.append(f'user_pref("{pref_name}", true);')
+
+    if not new_lines:
+        return
+
+    if not existing:
+        updated = "\n".join(new_lines) + "\n"
+    else:
+        sep = "" if existing.endswith("\n") else "\n"
+        updated = existing + sep + "\n".join(new_lines) + "\n"
+    prefs_path.write_text(updated, encoding="utf-8")
+
+
 def _write_entrypoints(
     profile_dir: Path,
     manifest: dict[str, Any],
@@ -366,6 +396,9 @@ def _write_entrypoints(
             "\n".join(pref_lines),
             prepend=False,
         )
+
+    if write_prefs:
+        _seed_feature_prefs(profile_dir, manifest, ordered_ids)
 
 
 def install_to_profile(

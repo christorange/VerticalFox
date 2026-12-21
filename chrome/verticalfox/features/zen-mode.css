@@ -1,0 +1,139 @@
+/*
+ * VerticalFox Feature: zen-mode (opt-in)
+ *
+ * Auto-hides the top toolbar (#navigator-toolbox) and completely hides the
+ * vertical tab sidebar (#sidebar-container) off-screen, revealing each as an
+ * overlay when the pointer approaches its window edge.
+ *
+ * Live toggle in about:config:
+ *   verticalfox.zen-mode (true/unset = enabled, false = disabled)
+ *
+ * Platform note: On macOS non-fullscreen windows, the three OS traffic light
+ * buttons are rendered by native Cocoa chrome and cannot be hidden with CSS;
+ * they hide automatically in native macOS fullscreen (Ctrl+Cmd+F).
+ */
+
+@media (not -moz-pref("verticalfox.zen-mode", false)) {
+  :root:not([inDOMFullscreen], [chromehidden~="toolbar"]) {
+    #browser {
+      position: relative;
+      height: 100vh !important;
+    }
+
+    &[sidebar-expand-on-hover] #tabbrowser-tabbox:not([sidebar-panel-open]) {
+      margin: 0 !important;
+      border-radius: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+
+    #navigator-toolbox {
+      position: fixed !important;
+      inset-block-start: 0 !important;
+      inset-inline: 0 !important;
+      z-index: 100 !important;
+      background-color: var(--toolbox-bgcolor, var(--toolbar-bgcolor)) !important;
+      transform: translateY(calc(-100% + 6px)) !important;
+      opacity: 0 !important;
+    }
+
+    #navigator-toolbox:is(:hover, :focus-within, :has([open="true"])) {
+      transform: translateY(0) !important;
+      opacity: 1 !important;
+    }
+
+    /* Full-hide vertical sidebar drawer leaving a 6px edge hit zone after
+     * Firefox's 4px LAUNCHER_SPLITTER_WIDTH subtraction in MousePosTracker. */
+    &[sidebar-expand-on-hover] #sidebar-container {
+      position: absolute !important;
+      inset-block: 0 !important;
+      inset-inline-start: 0 !important;
+      inset-inline-end: auto !important;
+      z-index: 90 !important;
+      background-color: var(--toolbox-bgcolor, var(--toolbar-bgcolor)) !important;
+    }
+
+    &[sidebar-expand-on-hover][sidebar-positionend] #sidebar-container {
+      inset-inline-start: auto !important;
+      inset-inline-end: 0 !important;
+    }
+
+    &[sidebar-expand-on-hover] #sidebar-container:not([sidebar-launcher-expanded]) {
+      translate: calc(-100% + 10px) 0 !important;
+      opacity: 0 !important;
+    }
+
+    &[sidebar-expand-on-hover][sidebar-positionend] #sidebar-container:not([sidebar-launcher-expanded]) {
+      translate: calc(100% - 10px) 0 !important;
+    }
+
+    &[sidebar-expand-on-hover] #sidebar-container[sidebar-launcher-expanded] {
+      translate: 0 0 !important;
+      opacity: 1 !important;
+    }
+
+    /* Keep Zen drawer hover-expand/collapse cleanly anchored at the viewport edge
+     * by disabling sub-element VT groups that assume a visible collapsed icon rail. */
+    &[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"] {
+      > #pinned-tabs-container,
+      > #pinned-tabs-container .tab-background,
+      > #pinned-tabs-container .tab-icon-image,
+      > #vertical-pinned-tabs-splitter,
+      > #tabbrowser-arrowscrollbox {
+        view-transition-name: none !important;
+      }
+    }
+
+    @media not (prefers-reduced-motion: reduce) {
+      #navigator-toolbox {
+        transition:
+          transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 140ms ease !important;
+      }
+
+      &[sidebar-expand-on-hover] #sidebar-container {
+        transition:
+          translate 180ms cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 140ms ease !important;
+      }
+    }
+  }
+
+  /* Anchor the sidebar-launcher View Transition snapshot to the sliding edge
+   * when Zen mode expands/collapses the hidden drawer on hover. */
+  :root:not([inDOMFullscreen], [chromehidden~="toolbar"]):active-view-transition-type(expand-on-hover) {
+    &::view-transition-old(sidebar-launcher),
+    &::view-transition-new(sidebar-launcher) {
+      inset-inline: auto 0 !important;
+    }
+
+    &[sidebar-positionend]::view-transition-old(sidebar-launcher),
+    &[sidebar-positionend]::view-transition-new(sidebar-launcher) {
+      inset-inline: 0 auto !important;
+    }
+  }
+
+  /* Interop with floating-urlbar: when #urlbar[popover-open] opens without hovering
+   * the toolbar itself (including when the pointer sits over the open floating
+   * URL bar/dropdown), drop transform so #navigator-toolbox does not trap
+   * position:fixed or break stacking, and keep the toolbar hidden. */
+  @media (not -moz-pref("verticalfox.floating-urlbar", false)) {
+    :root:not([inDOMFullscreen], [chromehidden~="toolbar"]) #navigator-toolbox:has(#urlbar[popover-open]) {
+      transform: none !important;
+    }
+
+    :root:not([inDOMFullscreen], [chromehidden~="toolbar"])
+      #navigator-toolbox:has(#urlbar[popover-open]):is(:not(:hover), :has(#urlbar[popover-open]:hover)) {
+      opacity: 1 !important;
+      visibility: hidden !important;
+      background: none !important;
+      border: none !important;
+    }
+
+    :root:not([inDOMFullscreen], [chromehidden~="toolbar"])
+      #navigator-toolbox:has(#urlbar[popover-open]):is(:not(:hover), :has(#urlbar[popover-open]:hover))
+      #urlbar[popover-open] {
+      visibility: visible !important;
+    }
+  }
+}

@@ -24,7 +24,26 @@
       "name": "Arc-Style Pinned Tab Buttons",
       "description": "Transforms expanded pinned tabs into a 2-column grid of rounded app-icon buttons (full-width when 1 tab is pinned) with smooth shape and icon morphing.",
       "default": false,
+      "pref": "verticalfox.arc-style-pinned-tabs",
       "chrome": ["features/arc-pinned-tabs.css"],
+      "content": []
+    },
+    {
+      "id": "floating-urlbar",
+      "name": "Floating URL Bar",
+      "description": "Detaches the focused address bar and suggestions dropdown into a centered floating overlay. Toggle live in about:config via verticalfox.floating-urlbar.",
+      "default": false,
+      "pref": "verticalfox.floating-urlbar",
+      "chrome": ["features/floating-urlbar.css"],
+      "content": []
+    },
+    {
+      "id": "zen-mode",
+      "name": "Zen Mode",
+      "description": "Auto-hides the top toolbar and completely hides the vertical sidebar until the pointer moves to a window edge. Toggle live in about:config via verticalfox.zen-mode.",
+      "default": false,
+      "pref": "verticalfox.zen-mode",
+      "chrome": ["features/zen-mode.css"],
       "content": []
     }
   ]

@@ -1,0 +1,63 @@
+/*
+ * VerticalFox Feature: floating-urlbar (opt-in)
+ *
+ * Separates the focused/open address bar and its suggestions dropdown into a
+ * centered floating overlay while preserving the toolbar slot height.
+ *
+ * Live toggle in about:config:
+ *   verticalfox.floating-urlbar (true/unset = enabled, false = disabled)
+ *
+ * Note: Firefox 162 uses CSS Anchor Positioning (position-anchor: --urlbar-anchor)
+ * to attach .urlbarView:popover-open to #urlbar[popover-open]. Do not apply
+ * transform/translate to #urlbar, as that breaks anchor tracking on macOS.
+ */
+
+@keyframes vf-urlbar-pop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (not -moz-pref("verticalfox.floating-urlbar", false)) {
+  #navigator-toolbox:has(#urlbar[popover-open]) {
+    z-index: 2147483640 !important;
+  }
+
+  #urlbar-container:has(#urlbar[popover-open]) {
+    position: relative;
+    min-height: var(--urlbar-container-height, calc(var(--urlbar-min-height, 32px) + 8px));
+  }
+
+  #urlbar-container:has(#urlbar[popover-open])::before {
+    content: "";
+    display: block;
+    position: absolute;
+    inset-block: var(--urlbar-container-padding, 4px);
+    inset-inline: 0;
+    border-radius: var(--toolbarbutton-border-radius, 6px);
+    outline: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    outline-offset: -1px;
+    pointer-events: none;
+  }
+
+  #urlbar[popover-open] {
+    position: fixed !important;
+    inset-block-start: 20vh !important;
+    inset-inline: 0 !important;
+    margin-inline: auto !important;
+    width: min(680px, calc(100vw - 64px)) !important;
+    max-width: none !important;
+    z-index: 2147483640 !important;
+    --urlbar-background-box-shadow-open: 0 18px 48px rgba(0, 0, 0, 0.45);
+  }
+
+  @media not (prefers-reduced-motion: reduce) {
+    #urlbar[popover-open],
+    #urlbar > .urlbarView:popover-open {
+      animation: vf-urlbar-pop-in 140ms ease-out;
+    }
+  }
+}

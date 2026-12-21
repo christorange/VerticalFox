@@ -362,7 +362,14 @@ def diff_png_region(a_path: Path, b_path: Path, max_x: int = 80) -> dict[str, An
     }
 
 
-def write_profile(profile_dir: Path, port: int, theme: str, features: list[str] | None, duration_ms: int = 200) -> None:
+def write_profile(
+    profile_dir: Path,
+    port: int,
+    theme: str,
+    features: list[str] | None,
+    duration_ms: int = 200,
+    pref_overrides: dict[str, bool] | None = None,
+) -> None:
     dark_val = 1 if theme == "dark" else 0
     user_js = f"""
 user_pref("marionette.port", {port});
@@ -387,8 +394,20 @@ user_pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
 user_pref("toolkit.telemetry.enabled", false);
 user_pref("browser.aboutConfig.showWarning", false);
 """
-    if features and "arc-pinned-tabs" in features:
-        user_js += 'user_pref("verticalfox.arc-style-pinned-tabs", true);\n'
+    feature_pref_map = {
+        "arc-pinned-tabs": "verticalfox.arc-style-pinned-tabs",
+        "floating-urlbar": "verticalfox.floating-urlbar",
+        "zen-mode": "verticalfox.zen-mode",
+    }
+    effective_prefs: dict[str, bool] = {}
+    if features:
+        for fid, pref in feature_pref_map.items():
+            if fid in features:
+                effective_prefs[pref] = True
+    if pref_overrides:
+        effective_prefs.update(pref_overrides)
+    for pref, val in effective_prefs.items():
+        user_js += f'user_pref("{pref}", {"true" if val else "false"});\n'
     (profile_dir / "user.js").write_text(user_js.strip() + "\n", encoding="utf-8")
     if features is not None:
         install_to_profile(profile_dir, features=features, source_dir=ROOT, write_prefs=False, backup=False)
@@ -2149,6 +2168,13 @@ def generate_html_report(runs: list[dict[str, Any]], all_checks: dict[str, list[
         ("05_collapsed_after.png", "Collapsed After"),
         ("07_expanded_single_pinned.png", "Single Pinned"),
         ("06_newtab_content.png", "New Tab"),
+        ("01_zen_rest.png", "Zen Rest"),
+        ("02_zen_top_hover.png", "Zen Top Hover"),
+        ("03_zen_left_hover.png", "Zen Left Hover"),
+        ("04_zen_rest_again.png", "Zen Rest Again"),
+        ("05_zen_urlbar.png", "Zen Floating URL Bar"),
+        ("06_normal_urlbar.png", "Normal Floating URL Bar"),
+        ("07_normal_urlbar_disabled.png", "URL Bar Disabled"),
     ]
     sections = []
     for run in runs:
@@ -2339,23 +2365,301 @@ def check_motion_only_invariants(custom: dict[str, Any], baseline: dict[str, Any
     return checks
 
 
+EXTRAS_PROBE_SCRIPT = r"""
+const tb = document.getElementById("navigator-toolbox");
+const sc = document.getElementById("sidebar-container");
+const tabbox = document.getElementById("tabbrowser-tabbox");
+const ub = document.getElementById("urlbar");
+const uv = ub ? ub.querySelector(".urlbarView") : null;
+const r = (el) => {
+  if (!el) return null;
+  const b = el.getBoundingClientRect();
+  return { x: b.x, y: b.y, w: b.width, h: b.height };
+};
+const tbCS = tb ? getComputedStyle(tb) : null;
+const scCS = sc ? getComputedStyle(sc) : null;
+const ubCS = ub ? getComputedStyle(ub) : null;
+return {
+  winW: window.innerWidth,
+  winH: window.innerHeight,
+  tb: { rect: r(tb), op: tbCS ? parseFloat(tbCS.opacity) : null, vis: tbCS ? tbCS.visibility : null },
+  sc: {
+    rect: r(sc),
+    op: scCS ? parseFloat(scCS.opacity) : null,
+    exp: sc ? sc.hasAttribute("sidebar-launcher-expanded") : false,
+  },
+  tabbox: { rect: r(tabbox) },
+  ub: {
+    rect: r(ub),
+    vis: ubCS ? ubCS.visibility : null,
+    popoverOpen: ub ? ub.hasAttribute("popover-open") : false,
+    open: ub ? ub.hasAttribute("open") : false,
+  },
+  uv: { rect: r(uv) },
+};
+"""
+
+
+def _open_urlbar_overlay(client: MarionetteClient) -> None:
+    client.exec_script(
+        r"""
+        gURLBar.focus();
+        gURLBar.value = "moz";
+        gURLBar.startQuery({ searchString: "moz", allowAutofill: false });
+        return true;
+        """
+    )
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        ready = client.exec_script(
+            r"""
+            const ub = document.getElementById("urlbar");
+            const uv = ub && ub.querySelector(".urlbarView");
+            return Boolean(ub && ub.hasAttribute("popover-open") && uv && uv.getBoundingClientRect().height > 50);
+            """
+        )
+        if ready:
+            break
+        time.sleep(0.05)
+    time.sleep(0.25)
+
+
+def _close_urlbar_overlay(client: MarionetteClient) -> None:
+    client.exec_script(
+        r"""
+        gURLBar.blur();
+        gURLBar.view.close();
+        if (gBrowser.selectedBrowser) {
+          gBrowser.selectedBrowser.focus();
+        }
+        return true;
+        """
+    )
+    time.sleep(0.2)
+
+
+def run_extras_variant(theme: str = "dark") -> dict[str, Any]:
+    out_dir = OUTPUT_DIR / f"extras_{theme}"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    profile_dir = Path(tempfile.mkdtemp(prefix=f"ff_harness_extras_{theme}_"))
+    port = find_free_port()
+    proc: subprocess.Popen[bytes] | None = None
+    client: MarionetteClient | None = None
+    features = ["sidebar-motion", "arc-pinned-tabs", "floating-urlbar", "zen-mode"]
+
+    try:
+        write_profile(profile_dir, port, theme=theme, features=features, duration_ms=200)
+        proc, client = launch_firefox(profile_dir, port, headless=True)
+        client.new_session()
+        client.set_window_rect(1280, 820)
+        setup_tabs(client, theme)
+
+        # 1. Zen rest state
+        client.move_pointer(600, 400, duration_ms=10)
+        wait_for_expand_state(client, False)
+        time.sleep(0.35)
+        zen_rest = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "01_zen_rest.png").write_bytes(client.screenshot_png())
+
+        # 2. Zen top-edge hover
+        client.move_pointer(600, 2, duration_ms=10)
+        time.sleep(0.35)
+        zen_top_hover = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "02_zen_top_hover.png").write_bytes(client.screenshot_png())
+
+        # 3. Zen left-edge hover
+        client.move_pointer(2, 400, duration_ms=10)
+        wait_for_expand_state(client, True)
+        time.sleep(0.35)
+        zen_left_hover = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "03_zen_left_hover.png").write_bytes(client.screenshot_png())
+
+        # 4. Zen leave hides both again
+        client.move_pointer(600, 400, duration_ms=10)
+        wait_for_expand_state(client, False)
+        time.sleep(0.35)
+        zen_rest_again = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "04_zen_rest_again.png").write_bytes(client.screenshot_png())
+
+        # 5. Zen floating URL bar without top hover
+        _open_urlbar_overlay(client)
+        zen_urlbar = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "05_zen_urlbar.png").write_bytes(client.screenshot_png())
+        _close_urlbar_overlay(client)
+
+        # 6. Disable zen-mode live -> normal layout + floating URL bar
+        client.exec_script('Services.prefs.setBoolPref("verticalfox.zen-mode", false);')
+        client.move_pointer(600, 400, duration_ms=10)
+        wait_for_expand_state(client, False)
+        time.sleep(0.35)
+        normal_rest = client.exec_script(EXTRAS_PROBE_SCRIPT)
+
+        _open_urlbar_overlay(client)
+        normal_urlbar = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "06_normal_urlbar.png").write_bytes(client.screenshot_png())
+
+        # 7. Disable floating-urlbar live -> URL bar returns to top bar
+        client.exec_script('Services.prefs.setBoolPref("verticalfox.floating-urlbar", false);')
+        time.sleep(0.25)
+        normal_urlbar_disabled = client.exec_script(EXTRAS_PROBE_SCRIPT)
+        (out_dir / "07_normal_urlbar_disabled.png").write_bytes(client.screenshot_png())
+        _close_urlbar_overlay(client)
+
+        return {
+            "variant": "extras",
+            "theme": theme,
+            "out_dir": str(out_dir),
+            "mid_transition_method": "zen+urlbar probes",
+            "zen_rest": zen_rest,
+            "zen_top_hover": zen_top_hover,
+            "zen_left_hover": zen_left_hover,
+            "zen_rest_again": zen_rest_again,
+            "zen_urlbar": zen_urlbar,
+            "normal_rest": normal_rest,
+            "normal_urlbar": normal_urlbar,
+            "normal_urlbar_disabled": normal_urlbar_disabled,
+        }
+    finally:
+        if client is not None:
+            client.close()
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        shutil.rmtree(profile_dir, ignore_errors=True)
+
+
+def check_extras_invariants(data: dict[str, Any]) -> list[dict[str, Any]]:
+    zr = data["zen_rest"]
+    zt = data["zen_top_hover"]
+    zl = data["zen_left_hover"]
+    za = data["zen_rest_again"]
+    zu = data["zen_urlbar"]
+    nr = data["normal_rest"]
+    nu = data["normal_urlbar"]
+    nd = data["normal_urlbar_disabled"]
+
+    # Floating URL bar check (normal mode)
+    nu_ub = nu["ub"]["rect"]
+    nu_uv = nu["uv"]["rect"]
+    nu_tb = nu["tb"]["rect"]
+    nd_ub = nd["ub"]["rect"]
+    nr_tb = nr["tb"]["rect"]
+    center_err = abs(nu_ub["x"] - (nu["winW"] - nu_ub["w"]) / 2.0) if nu_ub else 999.0
+    tb_h_err = abs(nu_tb["h"] - nr_tb["h"]) if (nu_tb and nr_tb) else 999.0
+    urlbar_ok = (
+        nu_ub is not None
+        and nu_uv is not None
+        and center_err <= 2.0
+        and nu_ub["y"] >= 120.0
+        and nu_uv["y"] >= nu_ub["y"]
+        and nu_uv["h"] > 50.0
+        and nr_tb is not None
+        and abs(nr_tb["h"] - 40.0) <= 2.0
+        and tb_h_err <= 1.0
+        and nd_ub is not None
+        and nd_ub["y"] <= 15.0
+    )
+    urlbar_detail = (
+        f"center_err={center_err:.2f}px ub_y={nu_ub['y']:.1f} uv=({nu_uv['y']:.1f},h={nu_uv['h']:.1f}) "
+        f"tb_h=({nr_tb['h']:.1f}->{nu_tb['h']:.1f}) disabled_ub_y={nd_ub['y']:.1f}"
+    )
+
+    # Zen mode auto-hide, edge hover, floating URL bar interop, and live disable check
+    zr_tbox = zr["tabbox"]["rect"]
+    zt_tbox = zt["tabbox"]["rect"]
+    zl_tbox = zl["tabbox"]["rect"]
+    nr_tbox = nr["tabbox"]["rect"]
+    zu_ub = zu["ub"]["rect"]
+    rest_ok = (
+        zr["tb"]["op"] == 0.0
+        and zr["sc"]["op"] == 0.0
+        and zr_tbox["x"] == 0
+        and zr_tbox["y"] == 0
+        and abs(zr_tbox["w"] - zr["winW"]) <= 1.0
+        and abs(zr_tbox["h"] - zr["winH"]) <= 1.0
+    )
+    top_ok = (
+        abs(zt["tb"]["rect"]["y"]) <= 1.0
+        and zt["tb"]["op"] == 1.0
+        and zt_tbox == zr_tbox
+    )
+    left_ok = (
+        abs(zl["sc"]["rect"]["x"]) <= 1.0
+        and zl["sc"]["exp"] is True
+        and zl["sc"]["op"] == 1.0
+        and zl_tbox == zr_tbox
+    )
+    leave_ok = za["tb"]["op"] == 0.0 and za["sc"]["op"] == 0.0 and za["sc"]["exp"] is False
+    interop_ok = (
+        zu["tb"]["vis"] == "hidden"
+        and zu["ub"]["vis"] == "visible"
+        and zu_ub is not None
+        and zu_ub["y"] >= 120.0
+    )
+    disable_ok = (
+        abs(nr["tb"]["rect"]["y"]) <= 1.0
+        and abs(nr["sc"]["rect"]["x"]) <= 1.0
+        and abs(nr_tbox["x"] - 50.0) <= 2.0
+    )
+    zen_detail = (
+        f"rest=(tb_op={zr['tb']['op']},sc_op={zr['sc']['op']},tbox={zr_tbox['x']},{zr_tbox['y']},{zr_tbox['w']},{zr_tbox['h']}) "
+        f"top=(y={zt['tb']['rect']['y']:.1f},op={zt['tb']['op']}) "
+        f"left=(x={zl['sc']['rect']['x']:.1f},exp={zl['sc']['exp']},op={zl['sc']['op']}) "
+        f"leave=(tb_op={za['tb']['op']},sc_op={za['sc']['op']}) "
+        f"interop=(tb_vis={zu['tb']['vis']},ub_vis={zu['ub']['vis']},ub_y={zu_ub['y']:.1f}) "
+        f"disabled=(tb_y={nr['tb']['rect']['y']:.1f},sc_x={nr['sc']['rect']['x']:.1f},tbox_x={nr_tbox['x']:.1f})"
+    )
+    return [
+        {"name": "floating_urlbar_centered", "ok": bool(urlbar_ok), "detail": urlbar_detail},
+        {
+            "name": "zen_mode_auto_hide_and_hover",
+            "ok": bool(rest_ok and top_ok and left_ok and leave_ok and interop_ok and disable_ok),
+            "detail": zen_detail,
+        },
+    ]
+
+
 def run_interactive(theme: str, features: list[str]) -> int:
     profile_dir = Path(tempfile.mkdtemp(prefix=f"ff_harness_interactive_{theme}_"))
     port = find_free_port()
     proc: subprocess.Popen[bytes] | None = None
     client: MarionetteClient | None = None
+    all_features = ["sidebar-motion", "arc-pinned-tabs", "floating-urlbar", "zen-mode"]
+    pref_overrides = {
+        "verticalfox.arc-style-pinned-tabs": "arc-pinned-tabs" in features,
+        "verticalfox.floating-urlbar": "floating-urlbar" in features,
+        "verticalfox.zen-mode": "zen-mode" in features,
+    }
     try:
-        write_profile(profile_dir, port, theme=theme, features=features, duration_ms=200)
+        write_profile(
+            profile_dir,
+            port,
+            theme=theme,
+            features=all_features,
+            duration_ms=200,
+            pref_overrides=pref_overrides,
+        )
         proc, client = launch_firefox(profile_dir, port, headless=False)
         client.new_session()
         client.set_window_rect(1280, 820)
         setup_tabs(client, theme)
         client.close()
         client = None
-        print(f"Interactive VerticalFox ({theme}, features={','.join(features)}) preview launched with isolated profile.")
-        if "arc-pinned-tabs" in features:
-            print("Toggle verticalfox.arc-style-pinned-tabs in about:config (true = Arc, false = stock) to switch live.")
-        print("Hover the left sidebar to test transitions. Close the window or press Ctrl+C to exit.")
+        print(f"Interactive VerticalFox ({theme}, enabled={','.join(features)}) preview launched with isolated profile.")
+        print("Toggle live in about:config:")
+        print("  - verticalfox.arc-style-pinned-tabs")
+        print("  - verticalfox.floating-urlbar")
+        print("  - verticalfox.zen-mode")
+        print("Hover the left sidebar (or top edge in Zen mode) to test transitions. Close the window or press Ctrl+C to exit.")
         proc.wait()
         return 0
     except KeyboardInterrupt:
@@ -2402,12 +2706,15 @@ def main() -> int:
     full_dark = run_variant("full", "dark", features=["sidebar-motion", "arc-pinned-tabs"])
     print("Running full (light)...")
     full_light = run_variant("full", "light", features=["sidebar-motion", "arc-pinned-tabs"])
+    print("Running extras (dark)...")
+    extras_dark = run_extras_variant("dark")
 
-    runs = [baseline_dark, motion_only_dark, full_dark, full_light]
+    runs = [baseline_dark, motion_only_dark, full_dark, full_light, extras_dark]
     all_checks = {
         "motion_only_dark": check_motion_only_invariants(motion_only_dark, baseline=baseline_dark),
         "full_dark": check_invariants(full_dark, baseline=baseline_dark),
         "full_light": check_invariants(full_light, baseline=None),
+        "extras_dark": check_extras_invariants(extras_dark),
     }
 
     report_path = generate_html_report(runs, all_checks)
